@@ -207,13 +207,13 @@ object LinkImporter {
         if (valTrim.isEmpty()) return
 
         when (key) {
-            "domain", "ns", "nsdomain", "nameserver", "dnsdomain", "serverdomain", "dnsttdomain" -> {
+            "domain", "ns", "nsdomain", "nameserver", "dnsdomain", "serverdomain", "dnsttdomain", "slowdns" -> {
                 if (!valTrim.contains(" ") && valTrim.contains(".")) {
                     state.p = state.p.copy(domain = valTrim)
                     state.applied.add("domain")
                 }
             }
-            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "dnsttkey", "dnsttpubkey" -> {
+            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "dnsttkey", "dnsttpubkey", "slowdnskey" -> {
                 if (hex64.matches(valTrim)) {
                     state.p = state.p.copy(pubkeyHex = valTrim.lowercase(Locale.ROOT))
                     state.applied.add("pubkey")
