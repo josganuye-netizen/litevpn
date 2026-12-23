@@ -1,0 +1,78 @@
+name: Build LiteCore arm64
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "core/**"
+      - ".github/workflows/build-core.yml"
+
+jobs:
+  build-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check core/dnstt sources
+        id: check
+        run: |
+          if ls core/dnstt/*.go >/dev/null 2>&1; then
+            echo "has_dnstt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_dnstt=false" >> "$GITHUB_OUTPUT"
+            git clone --depth=1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+            mkdir -p /tmp/dnstt-client-src
+            cp -r /tmp/dnstt/dnstt-client/* /tmp/dnstt-client-src/
+            ls -la /tmp/dnstt-client-src
+            echo "core/dnstt masih kosong; unduh artifact dnstt-client-src dulu."
+          fi
+
+      - name: Upload dnstt-client source (if missing)
+        if: steps.check.outputs.has_dnstt == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnstt-client-src
+          path: /tmp/dnstt-client-src
+
+      - name: Setup Go
+        if: steps.check.outputs.has_dnstt == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Locate Android NDK
+        id: ndk
+        if: steps.check.outputs.has_dnstt == 'true'
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            echo "ERROR: NDK tidak ditemukan di $ANDROID_HOME/ndk"
+            exit 1
+          fi
+          echo "path=$NDK_DIR" >> "$GITHUB_OUTPUT"
+          echo "Menggunakan NDK: $NDK_DIR"
+
+      - name: Resolve Go deps & build liblitecore.so
+        if: steps.check.outputs.has_dnstt == 'true'
+        working-directory: core
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          export CC="${{ steps.ndk.outputs.path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
+          go get github.com/xtls/xray-core@latest
+          go get www.bamsoftware.com/git/dnstt.git@latest
+          go mod tidy
+          go build -trimpath -ldflags="-s -w" \
+            -o ../android/app/src/main/jniLibs/arm64-v8a/liblitecore.so .
+          ls -lh ../android/app/src/main/jniLibs/arm64-v8a/liblitecore.so
+          file ../android/app/src/main/jniLibs/arm64-v8a/liblitecore.so
+
+      - name: Upload liblitecore.so
+        if: steps.check.outputs.has_dnstt == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: liblitecore-arm64
+          path: android/app/src/main/jniLibs/arm64-v8a/liblitecore.so
