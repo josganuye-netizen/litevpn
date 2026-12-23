@@ -180,6 +180,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		}
 		return fmt.Errorf("noise handshake: %w", err)
 	}
+	log.Printf("noise handshake ok session=%08x", conn.GetConv())
 
 	smuxConfig := smux.DefaultConfig()
 	smuxConfig.Version = 2
@@ -200,6 +201,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	if err != nil {
 		return fmt.Errorf("opening smux session: %w", err)
 	}
+	log.Printf("smux ready session=%08x", conn.GetConv())
 	defer sess.Close()
 	stopSess := context.AfterFunc(ctx, func() {
 		_ = sess.Close()

@@ -144,7 +144,7 @@ class LiteVpnService : VpnService() {
             .setMtu(1380)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("8.8.8.8")
+            .addDnsServer("9.9.9.9")
             .addDisallowedApplication(packageName)
             .establish()
 

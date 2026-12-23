@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"www.bamsoftware.com/git/dnstt.git/dns"
@@ -99,33 +100,54 @@ func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) 
 // dnsResponsePayload extracts the downstream payload of a DNS response, encoded
 // into the RDATA of a TXT RR. It returns nil if the message doesn't pass format
 // checks, or if the name in its Question entry is not a subdomain of domain.
+var (
+	diagTX   atomic.Uint64
+	diagRX   atomic.Uint64
+	diagDrop atomic.Uint64
+)
+
+func diagLogDrop(reason string) {
+	n := diagDrop.Add(1)
+	if n <= 12 || n%50 == 0 {
+		log.Printf("dnstt drop #%d: %s", n, reason)
+	}
+}
+
 func dnsResponsePayload(resp *dns.Message, domain dns.Name) []byte {
 	if resp.Flags&0x8000 != 0x8000 {
-		// QR != 1, this is not a response.
+		diagLogDrop("not-response")
 		return nil
 	}
-	if resp.Flags&0x000f != dns.RcodeNoError {
+	if rcode := resp.Flags & 0x000f; rcode != dns.RcodeNoError {
+		diagLogDrop(fmt.Sprintf("rcode=%d", rcode))
 		return nil
 	}
 
 	if len(resp.Answer) != 1 {
+		diagLogDrop(fmt.Sprintf("answers=%d", len(resp.Answer)))
 		return nil
 	}
 	answer := resp.Answer[0]
 
 	_, ok := answer.Name.TrimSuffix(domain)
 	if !ok {
-		// Not the name we are expecting.
+		diagLogDrop("domain-mismatch")
 		return nil
 	}
 
 	if answer.Type != GetQType() {
-		// We only support TYPE == TXT.
+		diagLogDrop(fmt.Sprintf("type=%d want=%d", answer.Type, GetQType()))
 		return nil
 	}
 	payload, err := DecodeRDataForQType(GetQType(), answer.Data)
 	if err != nil {
+		diagLogDrop(fmt.Sprintf("decode: %v", err))
 		return nil
+	}
+
+	rx := diagRX.Add(1)
+	if rx <= 6 || (len(payload) > 0 && rx <= 15) || rx%100 == 0 {
+		log.Printf("dnstt rx #%d bytes=%d type=%d", rx, len(payload), answer.Type)
 	}
 
 	return payload
@@ -338,6 +360,14 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 	}
 
 	_, err = transport.WriteTo(buf, addr)
+	if err == nil {
+		tx := diagTX.Add(1)
+		if tx <= 5 || tx%100 == 0 {
+			log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType())
+		}
+	} else {
+		diagLogDrop(fmt.Sprintf("tx-err: %v", err))
+	}
 	return err
 }
 
