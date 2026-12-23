@@ -119,11 +119,11 @@ func dnsResponsePayload(resp *dns.Message, domain dns.Name) []byte {
 		return nil
 	}
 
-	if answer.Type != dns.RRTypeTXT {
+	if answer.Type != GetQType() {
 		// We only support TYPE == TXT.
 		return nil
 	}
-	payload, err := dns.DecodeRDataTXT(answer.Data)
+	payload, err := DecodeRDataForQType(GetQType(), answer.Data)
 	if err != nil {
 		return nil
 	}
@@ -317,7 +317,7 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 		Question: []dns.Question{
 			{
 				Name:  name,
-				Type:  dns.RRTypeTXT,
+				Type:  GetQType(),
 				Class: dns.ClassIN,
 			},
 		},

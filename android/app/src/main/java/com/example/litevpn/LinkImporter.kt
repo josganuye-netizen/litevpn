@@ -1,0 +1,326 @@
+package com.example.litevpn
+
+import android.net.Uri
+import android.util.Base64
+import org.json.JSONObject
+import java.util.Locale
+
+data class ImportResult(
+    val profile: TunnelProfile,
+    val appliedFields: List<String>,
+    val detectedFormat: String,
+    val error: String? = null
+)
+
+object LinkImporter {
+    private val hex64 = Regex("^[0-9a-fA-F]{64}$")
+    private val uuidRe = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    private val hex32 = Regex("^[0-9a-fA-F]{32}$")
+    private val ipv4Re = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d{1,5})?$")
+    private val uriRe = Regex("(?i)(?:maxdns|vless|dnstt|slowdns)://[^\\s\"'<>]+")
+    val knownQtypes = setOf("A", "NS", "CNAME", "SOA", "NULL", "PTR", "MX", "TXT", "AAAA", "SRV", "SVCB", "HTTPS", "ANY", "CAA")
+
+    fun isValidQtype(raw: String): Boolean {
+        val s = raw.trim().uppercase(Locale.ROOT)
+        if (s.isEmpty()) return false
+        if (s in knownQtypes) return true
+        val num = s.removePrefix("TYPE").toIntOrNull() ?: return false
+        return num in 1..65535
+    }
+
+    fun isValidPubkey(raw: String): Boolean = hex64.matches(raw.trim())
+
+    private class BuilderState(var p: TunnelProfile) {
+        val applied = linkedSetOf<String>()
+        val formats = linkedSetOf<String>()
+    }
+
+    fun importText(rawInput: String, base: TunnelProfile): ImportResult {
+        val text = rawInput.trim()
+        if (text.isEmpty()) {
+            return ImportResult(base, emptyList(), "kosong", "Teks/link kosong")
+        }
+
+        val state = BuilderState(base)
+        when {
+            text.startsWith("{") && text.endsWith("}") -> {
+                if (parseJson(text, state)) state.formats.add("JSON")
+            }
+            else -> {
+                val matches = uriRe.findAll(text).map { it.value }.toList()
+                if (matches.isNotEmpty()) {
+                    for (u in matches) parseUri(u, state)
+                }
+                parseKeyValueLines(text, state)
+                if (state.applied.isEmpty() && matches.isEmpty()) {
+                    val decoded = tryDecodeBase64(text)
+                    if (decoded != null) {
+                        if (decoded.trim().startsWith("{")) {
+                            if (parseJson(decoded.trim(), state)) state.formats.add("Base64-JSON")
+                        } else {
+                            val sub = importText(decoded, state.p)
+                            state.p = sub.profile
+                            state.applied.addAll(sub.appliedFields)
+                            if (sub.detectedFormat.isNotEmpty()) state.formats.add("Base64-${sub.detectedFormat}")
+                        }
+                    }
+                }
+            }
+        }
+
+        return if (state.applied.isEmpty()) {
+            ImportResult(
+                base,
+                emptyList(),
+                state.formats.joinToString("+"),
+                "Format tidak dikenali atau tidak ada field valid yang cocok"
+            )
+        } else {
+            ImportResult(
+                state.p,
+                state.applied.toList(),
+                state.formats.joinToString("+").ifEmpty { "teks" }
+            )
+        }
+    }
+
+    private fun parseUri(rawUri: String, state: BuilderState) {
+        val lower = rawUri.lowercase(Locale.ROOT)
+        when {
+            lower.startsWith("vless://") -> parseVlessUri(rawUri, state)
+            lower.startsWith("maxdns://") || lower.startsWith("dnstt://") || lower.startsWith("slowdns://") -> {
+                val scheme = rawUri.substringBefore("://").lowercase(Locale.ROOT)
+                state.formats.add(scheme)
+                val withoutScheme = rawUri.substringAfter("://").substringBefore("#")
+                val body = withoutScheme.substringBefore("?")
+                val query = withoutScheme.substringAfter("?", "")
+
+                if (body.isNotBlank()) {
+                    val decoded = tryDecodeBase64(body)
+                    when {
+                        decoded != null && decoded.trim().startsWith("{") -> parseJson(decoded.trim(), state)
+                        decoded != null && uriRe.containsMatchIn(decoded) -> {
+                            uriRe.findAll(decoded).forEach { parseUri(it.value, state) }
+                        }
+                        decoded != null && (decoded.contains("=") || decoded.contains(":")) -> {
+                            if (decoded.contains("&") || !decoded.contains("\n")) parseQuery(decoded, state)
+                            parseKeyValueLines(decoded, state)
+                        }
+                        !body.contains("/") && body.contains(".") -> {
+                            applyField("domain", body.substringBefore(":"), state)
+                        }
+                    }
+                }
+                if (query.isNotBlank()) parseQuery(query, state)
+            }
+        }
+    }
+
+    private fun parseVlessUri(rawUri: String, state: BuilderState) {
+        try {
+            val uri = Uri.parse(rawUri)
+            state.formats.add("vless")
+            val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
+            if (userInfo.isNotBlank()) applyField("uuid", userInfo, state)
+
+            val path = uri.getQueryParameter("path")
+            if (!path.isNullOrBlank()) applyField("path", path, state)
+
+            val wsHost = uri.getQueryParameter("host")
+            val sni = uri.getQueryParameter("sni")
+            when {
+                !wsHost.isNullOrBlank() -> applyField("ws_host", wsHost, state)
+                !sni.isNullOrBlank() -> applyField("ws_host", sni, state)
+                !uri.host.isNullOrBlank() && state.p.wsHost.isBlank() -> applyField("ws_host", uri.host!!, state)
+            }
+
+            val sec = uri.getQueryParameter("security")
+            if (!sec.isNullOrBlank()) applyField("security", sec, state)
+
+            uri.queryParameterNames.forEach { k ->
+                val v = uri.getQueryParameter(k) ?: return@forEach
+                applyField(k, v, state)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun parseQuery(query: String, state: BuilderState) {
+        query.split('&').forEach { pair ->
+            if (!pair.contains('=')) return@forEach
+            val k = safeDecode(pair.substringBefore('='))
+            val v = safeDecode(pair.substringAfter('='))
+            applyField(k, v, state)
+        }
+    }
+
+    private fun parseJson(raw: String, state: BuilderState): Boolean {
+        return try {
+            walkJson(JSONObject(raw), state)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun walkJson(obj: JSONObject, state: BuilderState) {
+        val it = obj.keys()
+        while (it.hasNext()) {
+            val key = it.next()
+            val v = obj.opt(key) ?: continue
+            when (v) {
+                is JSONObject -> walkJson(v, state)
+                is String -> {
+                    if (uriRe.containsMatchIn(v)) {
+                        uriRe.findAll(v).forEach { parseUri(it.value, state) }
+                    } else {
+                        applyField(key, v, state)
+                    }
+                }
+                is Boolean -> applyField(key, v.toString(), state)
+                is Number -> applyField(key, v.toString(), state)
+            }
+        }
+    }
+
+    private fun parseKeyValueLines(text: String, state: BuilderState) {
+        text.lines().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+            if (line.contains("://")) return@forEach
+            val idxColon = line.indexOf(':')
+            val idxEq = line.indexOf('=')
+            val sep = when {
+                idxColon > 0 && (idxEq < 0 || idxColon < idxEq) -> ':'
+                idxEq > 0 -> '='
+                else -> return@forEach
+            }
+            val k = line.substringBefore(sep).trim()
+            val v = line.substringAfter(sep).trim().trim('"', '\'')
+            if (k.length <= 28 && v.isNotBlank()) applyField(k, v, state)
+        }
+    }
+
+    private fun applyField(rawKey: String, rawVal: String, state: BuilderState) {
+        val key = rawKey.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+        val valTrim = rawVal.trim()
+        if (valTrim.isEmpty()) return
+
+        when (key) {
+            "domain", "ns", "nsdomain", "nameserver", "dnsdomain", "serverdomain", "dnsttdomain" -> {
+                if (!valTrim.contains(" ") && valTrim.contains(".")) {
+                    state.p = state.p.copy(domain = valTrim)
+                    state.applied.add("domain")
+                }
+            }
+            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "dnsttkey", "dnsttpubkey" -> {
+                if (hex64.matches(valTrim)) {
+                    state.p = state.p.copy(pubkeyHex = valTrim.lowercase(Locale.ROOT))
+                    state.applied.add("pubkey")
+                }
+            }
+            "resolver", "dnsserver", "dnsip", "nameserverip", "udp", "udpdns", "resolverip" -> {
+                val clean = ResolverManager.cleanHost(valTrim)
+                if (ipv4Re.matches(clean) || (clean.contains(".") && !clean.contains(" "))) {
+                    state.p = state.p.copy(manualResolver = clean, resolverMode = "manual")
+                    state.applied.add("resolver")
+                }
+            }
+            "qtype", "querytype", "recordtype", "dnstype" -> {
+                val upper = valTrim.uppercase(Locale.ROOT)
+                if (isValidQtype(upper)) {
+                    state.p = state.p.copy(qtype = upper)
+                    state.applied.add("qtype")
+                }
+            }
+            "preset", "profile" -> {
+                val lower = valTrim.lowercase(Locale.ROOT)
+                if (lower in setOf("eco", "balanced", "turbo")) {
+                    state.p = state.p.copy(preset = lower)
+                    state.applied.add("preset")
+                }
+            }
+            "uuid", "id", "userid", "vlessuuid" -> {
+                val normalized = normalizeUuid(valTrim)
+                if (normalized != null) {
+                    state.p = state.p.copy(uuid = normalized)
+                    state.applied.add("uuid")
+                }
+            }
+            "path", "wspath" -> {
+                val p = if (valTrim.startsWith("/")) valTrim else "/$valTrim"
+                state.p = state.p.copy(wsPath = p)
+                state.applied.add("ws_path")
+            }
+            "wshost", "host", "sni", "servername" -> {
+                if (!valTrim.contains(" ")) {
+                    state.p = state.p.copy(wsHost = valTrim)
+                    state.applied.add("ws_host")
+                }
+            }
+            "tls", "ssl", "wss" -> {
+                when (valTrim.lowercase(Locale.ROOT)) {
+                    "true", "1", "yes", "on", "tls", "wss" -> {
+                        state.p = state.p.copy(tls = true)
+                        state.applied.add("tls")
+                    }
+                    "false", "0", "no", "off", "none" -> {
+                        state.p = state.p.copy(tls = false)
+                        state.applied.add("tls")
+                    }
+                }
+            }
+            "security" -> {
+                when (valTrim.lowercase(Locale.ROOT)) {
+                    "tls", "ssl", "wss" -> {
+                        state.p = state.p.copy(tls = true)
+                        state.applied.add("tls")
+                    }
+                    "none", "plain", "false", "0" -> {
+                        state.p = state.p.copy(tls = false)
+                        state.applied.add("tls")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun normalizeUuid(raw: String): String? {
+        if (uuidRe.matches(raw)) return raw.lowercase(Locale.ROOT)
+        if (hex32.matches(raw)) {
+            val h = raw.lowercase(Locale.ROOT)
+            return "${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20, 32)}"
+        }
+        return null
+    }
+
+    private fun tryDecodeBase64(input: String): String? {
+        val clean = input.trim().replace("\n", "").replace("\r", "")
+        if (clean.length < 8) return null
+        val flagsList = listOf(
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+            Base64.NO_PADDING or Base64.NO_WRAP,
+            Base64.URL_SAFE or Base64.NO_WRAP,
+            Base64.DEFAULT
+        )
+        for (flags in flagsList) {
+            try {
+                val bytes = Base64.decode(clean, flags)
+                if (bytes.isEmpty()) continue
+                val text = String(bytes, Charsets.UTF_8)
+                val printable = text.count { it == '\n' || it == '\r' || it == '\t' || it.code in 32..126 }
+                if (printable * 100 / text.length >= 85) return text
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    private fun safeDecode(s: String): String {
+        return try {
+            Uri.decode(s)
+        } catch (_: Throwable) {
+            s
+        }
+    }
+}

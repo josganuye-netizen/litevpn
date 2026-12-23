@@ -2,24 +2,28 @@ package com.example.litevpn
 
 import android.content.Context
 import org.json.JSONObject
+import java.util.Locale
 
 data class TunnelProfile(
     val domain: String = "",
     val pubkeyHex: String = "",
     val resolverMode: String = "auto",
     val manualResolver: String = "9.9.9.9",
+    val qtype: String = "TXT",
     val preset: String = "balanced",
     val uuid: String = "",
     val wsPath: String = "/ws",
     val wsHost: String = "",
     val tls: Boolean = false
 ) {
+    fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
+
     fun toCoreJson(resolverAddr: String): String {
         val dns = JSONObject()
             .put("domain", domain.trim())
             .put("pubkey_hex", pubkeyHex.trim())
             .put("resolver", resolverAddr)
-            .put("qtype", "TXT")
+            .put("qtype", normalizedQtype())
             .put("mode", "kcp")
             .put("test_handshake_only", false)
 
@@ -50,6 +54,7 @@ object ProfileStore {
             pubkeyHex = sp.getString("pubkey_hex", "") ?: "",
             resolverMode = sp.getString("resolver_mode", "auto") ?: "auto",
             manualResolver = sp.getString("manual_resolver", "9.9.9.9") ?: "9.9.9.9",
+            qtype = sp.getString("qtype", "TXT") ?: "TXT",
             preset = sp.getString("preset", "balanced") ?: "balanced",
             uuid = sp.getString("uuid", "") ?: "",
             wsPath = sp.getString("ws_path", "/ws") ?: "/ws",
@@ -64,6 +69,7 @@ object ProfileStore {
             .putString("pubkey_hex", p.pubkeyHex.trim())
             .putString("resolver_mode", p.resolverMode)
             .putString("manual_resolver", p.manualResolver.trim())
+            .putString("qtype", p.normalizedQtype())
             .putString("preset", p.preset)
             .putString("uuid", p.uuid.trim())
             .putString("ws_path", p.wsPath.trim())

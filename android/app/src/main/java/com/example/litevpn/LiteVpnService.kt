@@ -4,17 +4,24 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import hev.htproxy.TProxyService
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class LiteVpnService : VpnService() {
 
@@ -26,6 +33,7 @@ class LiteVpnService : VpnService() {
         const val EXTRA_PUBKEY = "pubkey_hex"
         const val EXTRA_RESOLVER_MODE = "resolver_mode"
         const val EXTRA_MANUAL_RESOLVER = "manual_resolver"
+        const val EXTRA_QTYPE = "qtype"
         const val EXTRA_PRESET = "preset"
         const val EXTRA_UUID = "uuid"
         const val EXTRA_WS_PATH = "ws_path"
@@ -38,9 +46,14 @@ class LiteVpnService : VpnService() {
         private const val NOTIF_ID = 101
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
-    @Volatile private var coreProc: Process? = null
+    private val stopRequested = AtomicBoolean(false)
+    private val stopInProgress = AtomicBoolean(false)
+    private val sessionSeq = AtomicLong(0L)
+
+    @Volatile private var coreProc: java.lang.Process? = null
     @Volatile private var tunPfd: ParcelFileDescriptor? = null
     @Volatile private var tproxyStarted = false
     @Volatile private var activeProfile: TunnelProfile? = null
@@ -49,16 +62,16 @@ class LiteVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CH_ID, "LiteVPN", NotificationManager.IMPORTANCE_LOW)
         )
+        LogStore.append(this, "SVC", "Service dibuat (:vpn pid=${android.os.Process.myPid()})")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopVpn("Terputus")
+                handleStopRequest("Terputus")
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -67,20 +80,31 @@ class LiteVpnService : VpnService() {
                     pubkeyHex = intent.getStringExtra(EXTRA_PUBKEY) ?: "",
                     resolverMode = intent.getStringExtra(EXTRA_RESOLVER_MODE) ?: "auto",
                     manualResolver = intent.getStringExtra(EXTRA_MANUAL_RESOLVER) ?: "9.9.9.9",
+                    qtype = intent.getStringExtra(EXTRA_QTYPE) ?: "TXT",
                     preset = intent.getStringExtra(EXTRA_PRESET) ?: "balanced",
                     uuid = intent.getStringExtra(EXTRA_UUID) ?: "",
                     wsPath = intent.getStringExtra(EXTRA_WS_PATH) ?: "/ws",
                     wsHost = intent.getStringExtra(EXTRA_WS_HOST) ?: "",
                     tls = intent.getBooleanExtra(EXTRA_TLS, false)
                 )
+                val mySeq = sessionSeq.incrementAndGet()
+                stopRequested.set(false)
+                running.set(true)
                 activeProfile = profile
                 startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
                 publishStatus("Menghubungkan...", true)
+                LogStore.append(
+                    this, "SVC",
+                    "START domain=${profile.domain} pub=${LogStore.mask(profile.pubkeyHex)} " +
+                        "qtype=${profile.normalizedQtype()} mode=${profile.resolverMode} " +
+                        "preset=${profile.preset} uuid=${LogStore.mask(profile.uuid)} tls=${profile.tls}"
+                )
                 worker.execute {
                     try {
-                        startVpn(profile)
+                        startVpn(profile, mySeq)
                     } catch (t: Throwable) {
-                        stopVpn("Crash: ${t.javaClass.simpleName}: ${t.message}")
+                        LogStore.append(this, "ERR", "startVpn crash: ${t.javaClass.simpleName}: ${t.message}")
+                        handleStopRequest("Crash: ${t.javaClass.simpleName}: ${t.message}")
                     }
                 }
                 return START_NOT_STICKY
@@ -89,19 +113,32 @@ class LiteVpnService : VpnService() {
         }
     }
 
-    private fun startVpn(profile: TunnelProfile) {
-        stopNativeOnly()
-        running.set(true)
+    private fun canContinue(seq: Long): Boolean {
+        return running.get() && !stopRequested.get() && sessionSeq.get() == seq
+    }
+
+    private fun startVpn(profile: TunnelProfile, seq: Long) {
+        stopTProxyWithTimeout()
+        closePendingTunPfd()
+        killCore()
+        if (!canContinue(seq)) return
 
         val res = ResolverManager.resolve(this, profile.resolverMode, profile.manualResolver, profile.domain)
-        val dnsWarn = if (res.privateDnsActive) " (Peringatan: Private DNS aktif)" else ""
-        if (!startCore(profile, res.address)) {
-            stopVpn("Core gagal start$dnsWarn")
+        val dnsWarn = if (res.privateDnsActive) " (Private DNS aktif)" else ""
+        LogStore.append(this, "DNS", "Terpilih ${res.address} via ${res.source}$dnsWarn")
+
+        val (coreOk, coreErr) = startCore(profile, res.address, seq)
+        if (!canContinue(seq)) {
+            killCore()
+            return
+        }
+        if (!coreOk) {
+            handleStopRequest("${coreErr.ifEmpty { "Core gagal start" }}$dnsWarn")
             return
         }
 
-        if (!running.get()) return
-
+        publishStatus("Membuat interface TUN...", true)
+        LogStore.append(this, "TUN", "Membuka tun0 mtu=1380")
         val pfd = Builder()
             .setSession("LiteVPN")
             .setMtu(1380)
@@ -112,7 +149,12 @@ class LiteVpnService : VpnService() {
             .establish()
 
         if (pfd == null) {
-            stopVpn("Gagal membuat interface TUN")
+            handleStopRequest("Gagal membuat interface TUN")
+            return
+        }
+        if (!canContinue(seq)) {
+            try { pfd.close() } catch (_: Throwable) {}
+            killCore()
             return
         }
         tunPfd = pfd
@@ -136,93 +178,128 @@ class LiteVpnService : VpnService() {
 
         val detachedFd = pfd.detachFd()
         tunPfd = null
+
+        if (!canContinue(seq)) {
+            try { ParcelFileDescriptor.adoptFd(detachedFd).close() } catch (_: Throwable) {}
+            killCore()
+            return
+        }
+
         publishStatus("Menjalankan TProxy...", true)
+        LogStore.append(this, "TPROXY", "Memanggil TProxyStartService fd=$detachedFd")
         val ok = TProxyService.TProxyStartService(yaml.absolutePath, detachedFd)
+        LogStore.append(this, "TPROXY", "TProxyStartService=$ok")
         if (!ok) {
-            try { ParcelFileDescriptor.adoptFd(detachedFd).close() } catch (_: Exception) {}
-            stopVpn("TProxyStartService mengembalikan false")
+            try { ParcelFileDescriptor.adoptFd(detachedFd).close() } catch (_: Throwable) {}
+            handleStopRequest("TProxyStartService mengembalikan false")
             return
         }
         tproxyStarted = true
 
-        registerNetworkWatcher()
-        val msg = "Aktif | ${res.address} | ${profile.preset}$dnsWarn"
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
-        publishStatus(msg, true)
-    }
-
-    private fun startCore(profile: TunnelProfile, resolverAddr: String): Boolean {
-        val bin = File(applicationInfo.nativeLibraryDir, "liblitecore.so")
-        if (!bin.exists()) {
-            publishStatus("liblitecore.so tidak ditemukan di ${bin.parent}", false)
-            return false
+        if (!canContinue(seq)) {
+            stopTProxyWithTimeout()
+            killCore()
+            return
         }
 
-        val proc = ProcessBuilder(bin.absolutePath)
-            .redirectErrorStream(true)
-            .start()
+        registerNetworkWatcher(seq)
+        val msg = "Aktif | ${res.address} | ${profile.normalizedQtype()} | ${profile.preset}$dnsWarn"
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
+        publishStatus(msg, true)
+        LogStore.append(this, "SVC", msg)
+    }
+
+    private fun startCore(profile: TunnelProfile, resolverAddr: String, seq: Long): Pair<Boolean, String> {
+        val bin = File(applicationInfo.nativeLibraryDir, "liblitecore.so")
+        if (!bin.exists()) {
+            val msg = "liblitecore.so tidak ditemukan di ${bin.parent}"
+            LogStore.append(this, "ERR", msg)
+            return false to msg
+        }
+
+        val pb = ProcessBuilder(bin.absolutePath).redirectErrorStream(true)
+        pb.environment()["LITEVPN_QTYPE"] = profile.normalizedQtype()
+        val proc = pb.start()
         coreProc = proc
 
         val json = profile.toCoreJson(resolverAddr)
         proc.outputStream.bufferedWriter().use { it.write(json) }
 
-        var ready = false
-        var lastErr = ""
-        val reader = proc.inputStream.bufferedReader()
-        val startMs = System.currentTimeMillis()
-        while (System.currentTimeMillis() - startMs < 15000 && proc.isAlive) {
-            if (reader.ready()) {
-                val line = reader.readLine() ?: break
-                if (line.startsWith("READY ")) {
-                    ready = true
-                    break
-                }
-                if (line.startsWith("ERR ")) {
-                    lastErr = line
-                    break
-                }
-            } else {
-                Thread.sleep(100)
-            }
-        }
+        val readyLatch = CountDownLatch(1)
+        val readyFlag = AtomicBoolean(false)
+        val lastErrRef = AtomicReference("")
 
-        if (!ready) {
-            if (lastErr.isNotEmpty()) publishStatus(lastErr, false)
-            killCore()
-            return false
-        }
-
-        Thread.sleep(200)
-        if (!proc.isAlive) {
-            val sb = StringBuilder()
-            while (reader.ready()) {
-                val extra = reader.readLine() ?: break
-                if (extra.startsWith("ERR ")) sb.append(extra)
-            }
-            publishStatus(sb.toString().ifEmpty { "Core berhenti setelah READY" }, false)
-            killCore()
-            return false
-        }
-
-        Thread {
+        val readerThread = Thread({
             try {
-                while (reader.readLine() != null) {
-                    // buang log rutin agar pipe stdout tidak penuh
+                proc.inputStream.bufferedReader().use { br ->
+                    while (true) {
+                        val line = br.readLine() ?: break
+                        LogStore.append(this, "CORE", line)
+                        if (line.startsWith("READY ")) {
+                            readyFlag.set(true)
+                            readyLatch.countDown()
+                        } else if (line.startsWith("ERR ")) {
+                            lastErrRef.set(line)
+                            readyLatch.countDown()
+                        }
+                    }
                 }
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                if (canContinue(seq)) {
+                    LogStore.append(this, "CORE", "reader closed: ${t.message}")
+                }
+            } finally {
+                readyLatch.countDown()
+                val exit = try { proc.exitValue() } catch (_: Throwable) { -1 }
+                LogStore.append(this, "CORE", "Core berhenti (exit=$exit)")
+                if (coreProc === proc && canContinue(seq)) {
+                    val err = lastErrRef.get()
+                    handleStopRequest(if (err.isNotEmpty()) err else "Core berhenti (exit=$exit)")
+                }
             }
-        }.start()
-        return true
+        }, "litecore-log")
+        readerThread.isDaemon = true
+        readerThread.start()
+
+        val deadline = System.currentTimeMillis() + 15000L
+        while (System.currentTimeMillis() < deadline && canContinue(seq) && proc.isAlive) {
+            if (readyLatch.await(150, TimeUnit.MILLISECONDS)) {
+                if (readyFlag.get() || lastErrRef.get().isNotEmpty()) break
+            }
+        }
+
+        if (!canContinue(seq)) {
+            killCore()
+            return false to "Dibatalkan"
+        }
+
+        if (!readyFlag.get()) {
+            val err = lastErrRef.get().ifEmpty { "Core tidak mencapai READY dalam 15 detik" }
+            killCore()
+            return false to err
+        }
+
+        Thread.sleep(250)
+        if (!canContinue(seq)) {
+            killCore()
+            return false to "Dibatalkan"
+        }
+        if (!proc.isAlive) {
+            val err = lastErrRef.get().ifEmpty { "Core berhenti tepat setelah READY" }
+            killCore()
+            return false to err
+        }
+        return true to ""
     }
 
-    private fun registerNetworkWatcher() {
+    private fun registerNetworkWatcher(seq: Long) {
         unregisterNetworkWatcher()
         val cm = getSystemService(ConnectivityManager::class.java)
         lastNetworkHandle = -1L
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val handle = network.networkHandle
-                if (!running.get()) return
+                if (!canContinue(seq)) return
                 if (lastNetworkHandle == -1L) {
                     lastNetworkHandle = handle
                     return
@@ -230,18 +307,32 @@ class LiteVpnService : VpnService() {
                 if (handle == lastNetworkHandle) return
                 lastNetworkHandle = handle
                 val p = activeProfile ?: return
+                LogStore.append(this@LiteVpnService, "NET", "Jaringan fisik berubah (handle=$handle), reconnect...")
                 worker.execute {
-                    if (!running.get()) return@execute
+                    if (!canContinue(seq)) return@execute
                     Thread.sleep(500)
+                    if (!canContinue(seq)) return@execute
                     killCore()
-                    val res = ResolverManager.resolve(this@LiteVpnService, p.resolverMode, p.manualResolver, p.domain)
-                    if (startCore(p, res.address)) {
+                    val res = ResolverManager.resolve(
+                        this@LiteVpnService,
+                        p.resolverMode,
+                        p.manualResolver,
+                        p.domain,
+                        network
+                    )
+                    LogStore.append(this@LiteVpnService, "NET", "Reconnect resolver=${res.address} (${res.source})")
+                    val (ok, err) = startCore(p, res.address, seq)
+                    if (!canContinue(seq)) {
+                        killCore()
+                        return@execute
+                    }
+                    if (ok) {
                         val warn = if (res.privateDnsActive) " (Private DNS aktif)" else ""
-                        val msg = "Aktif (reconnect) | ${res.address} | ${p.preset}$warn"
+                        val msg = "Aktif (reconnect) | ${res.address} | ${p.normalizedQtype()} | ${p.preset}$warn"
                         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
                         publishStatus(msg, true)
                     } else {
-                        stopVpn("Gagal reconnect ke ${res.address}")
+                        handleStopRequest("Reconnect gagal: ${err.ifEmpty { res.address }}")
                     }
                 }
             }
@@ -259,7 +350,7 @@ class LiteVpnService : VpnService() {
         netCallback = null
         try {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -268,53 +359,108 @@ class LiteVpnService : VpnService() {
         coreProc = null
         try {
             p.destroy()
-            if (p.isAlive) p.destroyForcibly()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun stopNativeOnly() {
-        if (tproxyStarted) {
-            tproxyStarted = false
-            try {
-                TProxyService.TProxyStopService()
-            } catch (_: Exception) {
+            if (!p.waitFor(150, TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly()
+                p.waitFor(300, TimeUnit.MILLISECONDS)
             }
+        } catch (_: Throwable) {
+            try { p.destroyForcibly() } catch (_: Throwable) {}
+        } finally {
+            try { p.inputStream.close() } catch (_: Throwable) {}
+            try { p.errorStream.close() } catch (_: Throwable) {}
+            try { p.outputStream.close() } catch (_: Throwable) {}
         }
-        try {
-            tunPfd?.close()
-        } catch (_: Exception) {
-        }
-        tunPfd = null
-        killCore()
     }
 
-    private fun stopVpn(reason: String) {
+    private fun closePendingTunPfd() {
+        val p = tunPfd ?: return
+        tunPfd = null
+        try { p.close() } catch (_: Throwable) {}
+    }
+
+    private fun stopTProxyWithTimeout() {
+        if (!tproxyStarted) return
+        tproxyStarted = false
+        val t = Thread({
+            try {
+                val stopped = TProxyService.TProxyStopService()
+                val stillRunning = try { TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
+                LogStore.append(this, "TPROXY", "TProxyStopService=$stopped isRunning=$stillRunning")
+            } catch (e: Throwable) {
+                LogStore.append(this, "TPROXY", "Stop err: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }, "tproxy-stop")
+        t.isDaemon = true
+        t.start()
+        try {
+            t.join(2000)
+            if (t.isAlive) {
+                LogStore.append(this, "TPROXY", "TProxyStopService timeout >2s, paksa matikan :vpn")
+            }
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun handleStopRequest(reason: String) {
+        val mySeq = sessionSeq.incrementAndGet()
+        stopRequested.set(true)
         running.set(false)
         unregisterNetworkWatcher()
-        stopNativeOnly()
-        publishStatus(reason, false)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        publishStatus("Memutuskan...", false)
+        LogStore.append(this, "STOP", "Mulai stop: $reason")
+
+        if (!stopInProgress.compareAndSet(false, true)) return
+
+        val stopThread = Thread({
+            try {
+                killCore()
+                stopTProxyWithTimeout()
+                closePendingTunPfd()
+                publishStatus(reason, false)
+                LogStore.append(this, "STOP", "Selesai: $reason")
+                mainHandler.post {
+                    try {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
+                        stopSelf()
+                    } catch (_: Throwable) {
+                    }
+                }
+            } finally {
+                stopInProgress.set(false)
+            }
+            try { Thread.sleep(400) } catch (_: InterruptedException) {}
+            if (sessionSeq.get() == mySeq && !running.get()) {
+                LogStore.append(this, "STOP", "Exit proses :vpn pid=${android.os.Process.myPid()}")
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }, "litevpn-stop")
+        stopThread.isDaemon = false
+        stopThread.start()
     }
 
     override fun onRevoke() {
-        stopVpn("Izin VPN dicabut")
+        LogStore.append(this, "SVC", "onRevoke() dipanggil sistem")
+        handleStopRequest("Izin VPN dicabut")
         super.onRevoke()
     }
 
     override fun onDestroy() {
         running.set(false)
+        stopRequested.set(true)
         unregisterNetworkWatcher()
-        stopNativeOnly()
+        killCore()
+        stopTProxyWithTimeout()
+        closePendingTunPfd()
         worker.shutdownNow()
+        LogStore.append(this, "SVC", "onDestroy() selesai")
         super.onDestroy()
     }
 
     private fun publishStatus(text: String, isRunning: Boolean) {
         try {
             File(filesDir, "vpn_status.txt").writeText("${if (isRunning) "1" else "0"}|$text")
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         sendBroadcast(
             Intent(ACTION_STATUS)
@@ -327,11 +473,11 @@ class LiteVpnService : VpnService() {
     private fun buildNotification(text: String): Notification {
         val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stopIntent = PendingIntent.getService(
             this, 1, Intent(this, LiteVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CH_ID)
             .setSmallIcon(android.R.drawable.stat_sys_warning)

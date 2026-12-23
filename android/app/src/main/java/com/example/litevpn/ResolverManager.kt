@@ -2,6 +2,8 @@ package com.example.litevpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
@@ -11,16 +13,23 @@ import java.net.InetAddress
 
 data class ResolverResult(
     val address: String,
-    val privateDnsActive: Boolean
+    val privateDnsActive: Boolean,
+    val source: String
 )
 
 object ResolverManager {
     private val fallbacks = listOf("9.9.9.9", "1.1.1.1", "8.8.8.8")
 
-    fun resolve(context: Context, mode: String, manualIp: String, domain: String): ResolverResult {
+    fun resolve(
+        context: Context,
+        mode: String,
+        manualIp: String,
+        domain: String,
+        targetNetwork: Network? = null
+    ): ResolverResult {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.activeNetwork
-        val lp = cm.getLinkProperties(net)
+        val physicalNet = targetNetwork ?: findPhysicalNetwork(cm) ?: cm.activeNetwork
+        val lp = physicalNet?.let { cm.getLinkProperties(it) }
         val privateDns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             lp?.isPrivateDnsActive == true
         } else {
@@ -34,18 +43,44 @@ object ResolverManager {
             ?.distinct()
             .orEmpty()
 
-        val chosenIp = when (mode) {
-            "manual" -> cleanHost(manualIp).ifEmpty { "9.9.9.9" }
-            "auto_fallback" -> pickWorking(linkDns + fallbacks, domain)
-            else -> linkDns.firstOrNull() ?: "9.9.9.9"
+        val (chosenIp, source) = when (mode) {
+            "manual" -> {
+                val ip = cleanHost(manualIp).ifEmpty { "9.9.9.9" }
+                ip to "manual"
+            }
+            "auto_fallback" -> {
+                val picked = pickWorking(linkDns + fallbacks, domain)
+                picked to (if (linkDns.contains(picked)) "auto_fallback(link)" else "auto_fallback(pub)")
+            }
+            else -> {
+                val first = linkDns.firstOrNull()
+                if (first != null) first to "auto(link)" else "9.9.9.9" to "auto(default)"
+            }
         }
 
-        return ResolverResult("$chosenIp:53", privateDns)
+        return ResolverResult("$chosenIp:53", privateDns, source)
     }
 
-    private fun cleanHost(raw: String): String {
+    @Suppress("DEPRECATION")
+    private fun findPhysicalNetwork(cm: ConnectivityManager): Network? {
+        var candidate: Network? = null
+        for (net in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(net) ?: continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return net
+            if (candidate == null) candidate = net
+        }
+        return candidate
+    }
+
+    fun cleanHost(raw: String): String {
         val t = raw.trim()
-        return if (t.contains(":")) t.substringBefore(":") else t
+        if (t.startsWith("[") && t.contains("]")) {
+            return t.substringAfter("[").substringBefore("]")
+        }
+        val colonCount = t.count { it == ':' }
+        return if (colonCount == 1) t.substringBefore(":") else t
     }
 
     private fun pickWorking(candidates: List<String>, domain: String): String {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ type Options struct {
 	Domain      string
 	PubkeyHex   string
 	Resolver    string
+	QType       string
 	KCPWnd      int
 	StreamBuf   int
 	MaxRecvBuf  int
@@ -101,6 +103,16 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		return fmt.Errorf("pubkey kosong")
 	}
 
+	qtypeSpec := opt.QType
+	if qtypeSpec == "" {
+		qtypeSpec = os.Getenv("LITEVPN_QTYPE")
+	}
+	qtypeCode, qtypeLabel, err := SetQType(qtypeSpec)
+	if err != nil {
+		return fmt.Errorf("qtype invalid: %w", err)
+	}
+	log.Printf("using qtype %s (%d)", qtypeLabel, qtypeCode)
+
 	mtu := dnsNameCapacity(domain) - 8 - 1 - numPadding - 1
 	if mtu < 80 {
 		return fmt.Errorf("domain %s leaves only %d bytes for payload", domain, mtu)
@@ -151,12 +163,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 
 	log.Printf("begin session %08x", conn.GetConv())
 	conn.SetStreamMode(true)
-	conn.SetNoDelay(
-		0, // default nodelay
-		0, // default interval
-		0, // default resend
-		1, // nc=1 => congestion window off
-	)
+	conn.SetNoDelay(0, 0, 0, 1)
 	wnd := opt.KCPWnd
 	if wnd <= 0 {
 		wnd = turbotunnel.QueueSize / 2
