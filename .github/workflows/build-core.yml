@@ -20,7 +20,7 @@ jobs:
             echo "has_dnstt=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_dnstt=false" >> "$GITHUB_OUTPUT"
-            git clone --depth=1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+            git clone https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
             mkdir -p /tmp/dnstt-client-src
             cp -r /tmp/dnstt/dnstt-client/* /tmp/dnstt-client-src/
             ls -la /tmp/dnstt-client-src
