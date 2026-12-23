@@ -1,6 +1,7 @@
 package dnstt
 
 import (
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ var qtypeByName = map[string]uint16{
 	"TXT":   16,
 	"AAAA":  28,
 	"SRV":   33,
+	"SSHFP": 44,
 	"SVCB":  64,
 	"HTTPS": 65,
 	"ANY":   255,
@@ -61,9 +63,58 @@ func GetQType() uint16 {
 	return uint16(v)
 }
 
-func DecodeRDataForQType(rrType uint16, data []byte) ([]byte, error) {
-	if rrType == dns.RRTypeTXT {
-		return dns.DecodeRDataTXT(data)
+func decodeSVCB(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, nil
 	}
-	return data, nil
+	if len(data) < 3 {
+		return nil, fmt.Errorf("svcb terlalu pendek: %d", len(data))
+	}
+	// Lewati 2 byte SvcPriority
+	off := 2
+	// Lewati TargetName (DNS wire format tanpa kompresi)
+	for {
+		if off >= len(data) {
+			return nil, fmt.Errorf("svcb target name terpotong")
+		}
+		labelLen := int(data[off])
+		off++
+		if labelLen == 0 {
+			break
+		}
+		if labelLen > 63 || off+labelLen > len(data) {
+			return nil, fmt.Errorf("svcb label tidak valid: %d", labelLen)
+		}
+		off += labelLen
+	}
+	if off == len(data) {
+		return nil, nil
+	}
+	var out []byte
+	for off < len(data) {
+		if off+4 > len(data) {
+			return nil, fmt.Errorf("svcb param header terpotong (%d/%d)", off, len(data))
+		}
+		valLen := int(binary.BigEndian.Uint16(data[off+2 : off+4]))
+		off += 4
+		if off+valLen > len(data) {
+			return nil, fmt.Errorf("svcb param value terpotong (butuh %d sisa %d)", valLen, len(data)-off)
+		}
+		if valLen > 0 {
+			out = append(out, data[off:off+valLen]...)
+		}
+		off += valLen
+	}
+	return out, nil
+}
+
+func DecodeRDataForQType(rrType uint16, data []byte) ([]byte, error) {
+	switch rrType {
+	case dns.RRTypeTXT:
+		return dns.DecodeRDataTXT(data)
+	case 64, 65: // SVCB, HTTPS (RFC 9460)
+		return decodeSVCB(data)
+	default:
+		return data, nil
+	}
 }

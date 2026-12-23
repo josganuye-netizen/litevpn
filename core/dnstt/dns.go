@@ -141,13 +141,24 @@ func dnsResponsePayload(resp *dns.Message, domain dns.Name) []byte {
 	}
 	payload, err := DecodeRDataForQType(GetQType(), answer.Data)
 	if err != nil {
-		diagLogDrop(fmt.Sprintf("decode: %v", err))
+		n := len(answer.Data)
+		if n > 32 {
+			n = 32
+		}
+		diagLogDrop(fmt.Sprintf("decode: %v raw=%d hex=%x", err, len(answer.Data), answer.Data[:n]))
 		return nil
 	}
 
 	rx := diagRX.Add(1)
 	if rx <= 6 || (len(payload) > 0 && rx <= 15) || rx%100 == 0 {
-		log.Printf("dnstt rx #%d bytes=%d type=%d", rx, len(payload), answer.Type)
+		log.Printf("dnstt rx #%d bytes=%d raw=%d type=%d", rx, len(payload), len(answer.Data), answer.Type)
+		if rx <= 10 && len(answer.Data) > 0 {
+			n := len(answer.Data)
+			if n > 64 {
+				n = 64
+			}
+			log.Printf("dnstt rx #%d rawhex=%x", rx, answer.Data[:n])
+		}
 	}
 
 	return payload
