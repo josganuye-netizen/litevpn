@@ -1,0 +1,90 @@
+name: Build LiteVPN APK arm64
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "android/**"
+      - "core/**"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Locate Android NDK
+        id: ndk
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            echo "ERROR: NDK tidak ditemukan"
+            exit 1
+          fi
+          echo "path=$NDK_DIR" >> "$GITHUB_OUTPUT"
+          echo "NDK: $NDK_DIR"
+
+      - name: Build liblitecore.so (arm64-v8a)
+        working-directory: core
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          export CC="${{ steps.ndk.outputs.path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          mkdir -p ../android/app/src/main/jniLibs/arm64-v8a
+          go get github.com/xtls/xray-core@latest
+          go get www.bamsoftware.com/git/dnstt.git@latest
+          go mod tidy
+          go build -trimpath -ldflags="-s -w" \
+            -o ../android/app/src/main/jniLibs/arm64-v8a/liblitecore.so .
+          ls -lh ../android/app/src/main/jniLibs/arm64-v8a/liblitecore.so
+
+      - name: Build libhev-socks5-tunnel.so (arm64-v8a)
+        run: |
+          git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev
+          cd /tmp/hev
+          ls -la
+          grep -rn "PKGNAME\|CLSNAME\|TProxy" src/ Android.mk Application.mk 2>/dev/null | head -n 30 || true
+          APP_MK=""
+          if [ -f Application.mk ]; then
+            APP_MK="NDK_APPLICATION_MK=Application.mk"
+          fi
+          "${{ steps.ndk.outputs.path }}/ndk-build" \
+            NDK_PROJECT_PATH=. \
+            APP_BUILD_SCRIPT=Android.mk \
+            $APP_MK \
+            APP_ABI=arm64-v8a
+          SO_PATH=$(find /tmp/hev/libs /tmp/hev/obj -name "libhev-socks5-tunnel.so" 2>/dev/null | head -n 1)
+          if [ -z "$SO_PATH" ]; then
+            echo "ERROR: libhev-socks5-tunnel.so tidak terbentuk"
+            find /tmp/hev -name "*.so" || true
+            exit 1
+          fi
+          cp "$SO_PATH" "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
+          ls -lh "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so"
+          "${{ steps.ndk.outputs.path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only \
+            "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so" | grep -i TProxy || true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiteVPN-arm64-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
