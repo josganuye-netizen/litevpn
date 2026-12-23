@@ -76,8 +76,14 @@ class LiteVpnService : VpnService() {
                 activeProfile = profile
                 startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
                 publishStatus("Menghubungkan...", true)
-                worker.execute { startVpn(profile) }
-                return START_REDELIVER_INTENT
+                worker.execute {
+                    try {
+                        startVpn(profile)
+                    } catch (t: Throwable) {
+                        stopVpn("Crash: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                }
+                return START_NOT_STICKY
             }
             else -> return START_NOT_STICKY
         }
@@ -130,7 +136,13 @@ class LiteVpnService : VpnService() {
 
         val detachedFd = pfd.detachFd()
         tunPfd = null
-        TProxyService.TProxyStartService(yaml.absolutePath, detachedFd)
+        publishStatus("Menjalankan TProxy...", true)
+        val ok = TProxyService.TProxyStartService(yaml.absolutePath, detachedFd)
+        if (!ok) {
+            try { ParcelFileDescriptor.adoptFd(detachedFd).close() } catch (_: Exception) {}
+            stopVpn("TProxyStartService mengembalikan false")
+            return
+        }
         tproxyStarted = true
 
         registerNetworkWatcher()
