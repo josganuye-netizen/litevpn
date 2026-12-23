@@ -139,12 +139,22 @@ class LiteVpnService : VpnService() {
 
         publishStatus("Membuat interface TUN...", true)
         LogStore.append(this, "TUN", "Membuka tun0 mtu=1380")
-        val pfd = Builder()
+        val resolverHost = res.address.trim().let {
+            when {
+                it.startsWith("[") && it.contains("]") -> it.substringAfter("[").substringBefore("]")
+                it.count { ch -> ch == ':' } == 1 -> it.substringBefore(":")
+                else -> it
+            }
+        }
+        val builder = Builder()
             .setSession("LiteVPN")
             .setMtu(1380)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer(resolverHost)
+        if (resolverHost.isNotEmpty()) {
+            builder.addDnsServer(resolverHost)
+        }
+        val pfd = builder
             .addDisallowedApplication(packageName)
             .establish()
 
