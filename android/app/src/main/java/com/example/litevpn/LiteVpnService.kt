@@ -79,7 +79,7 @@ class LiteVpnService : VpnService() {
                     domain = intent.getStringExtra(EXTRA_DOMAIN) ?: "",
                     pubkeyHex = intent.getStringExtra(EXTRA_PUBKEY) ?: "",
                     resolverMode = intent.getStringExtra(EXTRA_RESOLVER_MODE) ?: "auto",
-                    manualResolver = intent.getStringExtra(EXTRA_MANUAL_RESOLVER) ?: "9.9.9.9",
+                    manualResolver = intent.getStringExtra(EXTRA_MANUAL_RESOLVER) ?: "",
                     qtype = intent.getStringExtra(EXTRA_QTYPE) ?: "TXT",
                     preset = intent.getStringExtra(EXTRA_PRESET) ?: "balanced",
                     uuid = intent.getStringExtra(EXTRA_UUID) ?: "",
@@ -144,7 +144,7 @@ class LiteVpnService : VpnService() {
             .setMtu(1380)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("9.9.9.9")
+            .addDnsServer(resolverHost)
             .addDisallowedApplication(packageName)
             .establish()
 

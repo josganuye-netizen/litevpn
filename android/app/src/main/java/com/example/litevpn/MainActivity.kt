@@ -134,7 +134,7 @@ class MainActivity : Activity() {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, resolverModes)
             setSelection(resolverModes.indexOf(saved.resolverMode).coerceAtLeast(0))
         }
-        etManualResolver = input("IP resolver manual (mis. 9.9.9.9)", saved.manualResolver)
+        etManualResolver = input("IP resolver manual (mis. 112.215.198.248:53)", saved.manualResolver)
 
         spQtype = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, qtypePresets)

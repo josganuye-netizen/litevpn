@@ -18,7 +18,7 @@ data class ResolverResult(
 )
 
 object ResolverManager {
-    private val fallbacks = listOf("9.9.9.9", "208.67.222.222")
+    private val fallbacks = emptyList<String>()
 
     fun resolve(
         context: Context,
@@ -45,7 +45,7 @@ object ResolverManager {
 
         val (chosenIp, source) = when (mode) {
             "manual" -> {
-                val ip = cleanHost(manualIp).ifEmpty { "9.9.9.9" }
+                val ip = cleanHost(manualIp).ifEmpty { "" }
                 ip to "manual"
             }
             "auto_fallback" -> {
@@ -54,7 +54,7 @@ object ResolverManager {
             }
             else -> {
                 val first = linkDns.firstOrNull()
-                if (first != null) first to "auto(link)" else "9.9.9.9" to "auto(default)"
+                if (first != null) first to "auto(link)" else "" to "auto(none)"
             }
         }
 
@@ -88,7 +88,7 @@ object ResolverManager {
         for (ip in candidates.distinct()) {
             if (probeUdp53(ip, query)) return ip
         }
-        return candidates.firstOrNull() ?: "9.9.9.9"
+        return candidates.firstOrNull() ?: ""
     }
 
     private fun probeUdp53(ip: String, query: ByteArray): Boolean {
