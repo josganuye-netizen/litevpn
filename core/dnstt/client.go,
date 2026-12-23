@@ -1,0 +1,220 @@
+package dnstt
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/xtaci/kcp-go/v5"
+	"github.com/xtaci/smux"
+	"www.bamsoftware.com/git/dnstt.git/dns"
+	"www.bamsoftware.com/git/dnstt.git/noise"
+	"www.bamsoftware.com/git/dnstt.git/turbotunnel"
+)
+
+const idleTimeout = 2 * time.Minute
+
+type Options struct {
+	Domain      string
+	PubkeyHex   string
+	Resolver    string
+	KCPWnd      int
+	StreamBuf   int
+	MaxRecvBuf  int
+	UDPBufBytes int
+}
+
+func dnsNameCapacity(domain dns.Name) int {
+	capacity := 255
+	capacity -= 1
+	for _, label := range domain {
+		capacity -= len(label) + 1
+	}
+	capacity = capacity * 63 / 64
+	capacity = capacity * 5 / 8
+	return capacity
+}
+
+func handle(local net.Conn, sess *smux.Session, conv uint32) error {
+	stream, err := sess.OpenStream()
+	if err != nil {
+		return fmt.Errorf("session %08x opening stream: %v", conv, err)
+	}
+	defer func() {
+		log.Printf("end stream %08x:%d", conv, stream.ID())
+		_ = stream.Close()
+	}()
+	log.Printf("begin stream %08x:%d", conv, stream.ID())
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := io.Copy(stream, local)
+		if err == io.EOF {
+			err = nil
+		}
+		if err != nil && !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, net.ErrClosed) {
+			log.Printf("stream %08x:%d copy stream<-local: %v", conv, stream.ID(), err)
+		}
+		if tc, ok := local.(*net.TCPConn); ok {
+			_ = tc.CloseRead()
+		}
+		_ = stream.Close()
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := io.Copy(local, stream)
+		if err == io.EOF {
+			err = nil
+		}
+		if err != nil && !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, net.ErrClosed) {
+			log.Printf("stream %08x:%d copy local<-stream: %v", conv, stream.ID(), err)
+		}
+		if tc, ok := local.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	wg.Wait()
+
+	return nil
+}
+
+func Run(ctx context.Context, ln net.Listener, opt Options) error {
+	if opt.Resolver == "" {
+		return fmt.Errorf("resolver UDP kosong")
+	}
+	domain, err := dns.ParseName(opt.Domain)
+	if err != nil {
+		return fmt.Errorf("invalid domain %+q: %w", opt.Domain, err)
+	}
+	pubkey, err := noise.DecodeKey(opt.PubkeyHex)
+	if err != nil {
+		return fmt.Errorf("pubkey format error: %w", err)
+	}
+	if len(pubkey) == 0 {
+		return fmt.Errorf("pubkey kosong")
+	}
+
+	mtu := dnsNameCapacity(domain) - 8 - 1 - numPadding - 1
+	if mtu < 80 {
+		return fmt.Errorf("domain %s leaves only %d bytes for payload", domain, mtu)
+	}
+	log.Printf("effective MTU %d", mtu)
+
+	remoteAddr, err := net.ResolveUDPAddr("udp", opt.Resolver)
+	if err != nil {
+		return fmt.Errorf("resolve UDP %q: %w", opt.Resolver, err)
+	}
+	udpConn, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		return fmt.Errorf("listen UDP: %w", err)
+	}
+	defer udpConn.Close()
+
+	if opt.UDPBufBytes > 0 {
+		_ = udpConn.SetReadBuffer(opt.UDPBufBytes)
+		_ = udpConn.SetWriteBuffer(opt.UDPBufBytes)
+	}
+
+	pconn := NewDNSPacketConn(udpConn, remoteAddr, domain)
+	defer pconn.Close()
+
+	stopLn := context.AfterFunc(ctx, func() {
+		_ = ln.Close()
+	})
+	defer stopLn()
+
+	stopUDP := context.AfterFunc(ctx, func() {
+		_ = pconn.Close()
+		_ = udpConn.Close()
+	})
+	defer stopUDP()
+
+	conn, err := kcp.NewConn2(remoteAddr, nil, 0, 0, pconn)
+	if err != nil {
+		return fmt.Errorf("opening KCP conn: %w", err)
+	}
+	defer func() {
+		log.Printf("end session %08x", conn.GetConv())
+		_ = conn.Close()
+	}()
+	stopKCP := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	defer stopKCP()
+
+	log.Printf("begin session %08x", conn.GetConv())
+	conn.SetStreamMode(true)
+	conn.SetNoDelay(
+		0, // default nodelay
+		0, // default interval
+		0, // default resend
+		1, // nc=1 => congestion window off
+	)
+	wnd := opt.KCPWnd
+	if wnd <= 0 {
+		wnd = turbotunnel.QueueSize / 2
+	}
+	conn.SetWindowSize(wnd, wnd)
+	if rc := conn.SetMtu(mtu); !rc {
+		return fmt.Errorf("setting KCP MTU %d failed", mtu)
+	}
+
+	rw, err := noise.NewClient(conn, pubkey)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("noise handshake: %w", err)
+	}
+
+	smuxConfig := smux.DefaultConfig()
+	smuxConfig.Version = 2
+	smuxConfig.KeepAliveTimeout = idleTimeout
+	if opt.StreamBuf > 0 {
+		smuxConfig.MaxStreamBuffer = opt.StreamBuf
+	} else {
+		smuxConfig.MaxStreamBuffer = 256 << 10
+	}
+	if opt.MaxRecvBuf > 0 {
+		smuxConfig.MaxReceiveBuffer = opt.MaxRecvBuf
+	}
+	if smuxConfig.MaxReceiveBuffer < smuxConfig.MaxStreamBuffer {
+		smuxConfig.MaxReceiveBuffer = smuxConfig.MaxStreamBuffer
+	}
+
+	sess, err := smux.Client(rw, smuxConfig)
+	if err != nil {
+		return fmt.Errorf("opening smux session: %w", err)
+	}
+	defer sess.Close()
+	stopSess := context.AfterFunc(ctx, func() {
+		_ = sess.Close()
+	})
+	defer stopSess()
+
+	for {
+		local, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+				return nil
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		go func() {
+			defer local.Close()
+			if err := handle(local, sess, conn.GetConv()); err != nil {
+				log.Printf("handle: %v", err)
+			}
+		}()
+	}
+}
