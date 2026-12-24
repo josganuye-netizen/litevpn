@@ -372,12 +372,92 @@ class MainActivity : Activity() {
             root.removeView(it)
             dnsttContainer.addView(it)
         }
-        toMoveXray.forEach {
-            root.removeView(it)
-            xrayContainer.addView(it)
+        toMoveXray.forEach { root.removeView(it) }
+        val usedXray = mutableSetOf<View>()
+        fun takeView(v: View?): View? {
+            if (v == null || v in usedXray || v.parent != null) return null
+            usedXray.add(v)
+            return v
         }
+        fun findXrayText(prefix: String): View? = toMoveXray.firstOrNull { child ->
+            val tv = child as? android.widget.TextView
+            tv != null && tv !is android.widget.EditText && tv.text?.toString()?.startsWith(prefix) == true
+        }
+        fun findTlsRow(): View? = toMoveXray.firstOrNull { child ->
+            if ((child as? android.widget.TextView)?.text?.toString()?.startsWith("Aktifkan TLS") == true) true
+            else if (child is android.view.ViewGroup) {
+                (0 until child.childCount).any { j ->
+                    (child.getChildAt(j) as? android.widget.TextView)?.text?.toString()?.startsWith("Aktifkan TLS") == true
+                }
+            } else false
+        }
+        fun addPair(lbl: View?, field: View?) {
+            takeView(lbl)?.let { xrayContainer.addView(it) }
+            takeView(field)?.let { xrayContainer.addView(it) }
+        }
+        fun makeCol(lbl: View?, field: View?, weight: Float, marginEndPx: Int = 0): android.widget.LinearLayout =
+            android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, weight
+                ).apply { rightMargin = marginEndPx }
+                takeView(lbl)?.let { addView(it) }
+                takeView(field)?.let { addView(it) }
+            }
 
-        val insertAt = (if (root.childCount > 2) 3 else root.childCount)
+        // Sembunyikan banner & tombol mode direct yang redundan di tab Xray
+        takeView(findXrayText("DIRECT VLESS"))
+        takeView(findXrayText("Pakai Mode Direct"))
+
+        // Baris 1: VLESS Address / Host + Port sejajar
+        val addrPortRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val lblAddr = findXrayText("VLESS Address")?.also {
+            (it as? android.widget.TextView)?.apply {
+                text = "VLESS Address / Host"
+                maxLines = 1
+            }
+        }
+        val lblPort = findXrayText("VLESS Port")?.also {
+            (it as? android.widget.TextView)?.apply {
+                text = "Port"
+                maxLines = 1
+            }
+        }
+        val colGap = (8 * resources.displayMetrics.density).toInt()
+        addrPortRow.addView(makeCol(lblAddr, etVlessAddress, 2.4f, colGap))
+        addrPortRow.addView(makeCol(lblPort, etVlessPort, 1f, 0))
+        xrayContainer.addView(addrPortRow)
+
+        // Baris 2-5: UUID, WS Path, WS Host (tanpa duplikat SNI), SNI
+        addPair(findXrayText("VLESS UUID"), etUuid)
+        addPair(findXrayText("WS Path"), etWsPath)
+        val lblWsHost = findXrayText("WS Host")?.also {
+            (it as? android.widget.TextView)?.text = "WS Host"
+        }
+        addPair(lblWsHost, etWsHost)
+        addPair(findXrayText("SNI (TLS"), etSni)
+
+        // Baris 6: Toggle TLS
+        takeView(findTlsRow())?.let { xrayContainer.addView(it) }
+
+        // Baris 7: Custom Payload + chip tag
+        takeView(findXrayText("Custom Payload"))?.let { xrayContainer.addView(it) }
+        takeView(payloadChipScroll)?.let { xrayContainer.addView(it) }
+        takeView(etPayload)?.let { xrayContainer.addView(it) }
+
+        // Sisanya (jika ada) tetap ditambahkan agar tidak hilang
+        toMoveXray.forEach { takeView(it)?.let { rem -> xrayContainer.addView(rem) } }
+
+        val logIdx = (0 until root.childCount).firstOrNull { i ->
+            ((root.getChildAt(i) as? android.widget.TextView)?.text?.toString() ?: "").startsWith("Log Live")
+        }
+        val insertAt = logIdx ?: (if (root.childCount > 2) 3 else root.childCount)
         root.addView(tabRow, insertAt)
         root.addView(dnsttContainer, insertAt + 1)
         root.addView(xrayContainer, insertAt + 2)
@@ -603,7 +683,7 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_PUBKEY, if (activeTab == "xray") "" else p.pubkeyHex)
             .putExtra(LiteVpnService.EXTRA_RESOLVER_MODE, p.resolverMode)
             .putExtra(LiteVpnService.EXTRA_MANUAL_RESOLVER, p.manualResolver)
-            .putExtra(LiteVpnService.EXTRA_QTYPE, p.normalizedQtype())
+            .putExtra(LiteVpnService.EXTRA_QTYPE, if (activeTab == "xray") "" else p.normalizedQtype())
             .putExtra(LiteVpnService.EXTRA_PRESET, p.preset)
             .putExtra(LiteVpnService.EXTRA_UUID, p.uuid)
             .putExtra(LiteVpnService.EXTRA_WS_PATH, p.wsPath)
@@ -618,6 +698,7 @@ class MainActivity : Activity() {
 
     private fun showSettingsDialog() {
         val items = arrayOf(
+            "Impor Link (VLESS / Xray / DNSTT / JSON)",
             "Simpan Profil Saat Ini",
             "Gunakan Mode Direct VLESS",
             "Reset Field Payload",
@@ -629,26 +710,30 @@ class MainActivity : Activity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> {
+                        showImportDialog()
+                    }
+                    1 -> {
                         ProfileStore.save(this, currentProfile())
                         Toast.makeText(this, "Profil disimpan", Toast.LENGTH_SHORT).show()
                     }
-                    1 -> {
+                    2 -> {
+                        switchTab("xray")
                         etDomain.setText("")
                         etPubkey.setText("")
                         etVlessAddress.requestFocus()
                         Toast.makeText(this, "Mode Direct aktif", Toast.LENGTH_SHORT).show()
                     }
-                    2 -> {
+                    3 -> {
                         etPayload.setText("")
                         Toast.makeText(this, "Payload direset", Toast.LENGTH_SHORT).show()
                     }
-                    3 -> {
+                    4 -> {
                         etDomain.setText("")
                         etPubkey.setText("")
                         etManualResolver.setText("")
                         Toast.makeText(this, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
                     }
-                    4 -> {
+                    5 -> {
                         AlertDialog.Builder(this)
                             .setTitle("LiteVPN Mod")
                             .setMessage("Engine: DNSTT + Direct VLESS WS\nFitur: Custom Payload, Auto-Reconnect, UI Minimalis")

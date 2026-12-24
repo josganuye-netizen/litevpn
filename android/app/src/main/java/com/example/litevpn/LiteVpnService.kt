@@ -229,7 +229,7 @@ class LiteVpnService : VpnService() {
         }
 
         registerNetworkWatcher(seq)
-        val msg = "Aktif | ${res?.address} | ${profile.normalizedQtype()} | ${profile.preset}$dnsWarn"
+        val msg = if (isDirectVless) "Aktif | direct | ${profile.vlessAddress}:${profile.vlessPort}" else "Aktif | ${res?.address} | ${profile.normalizedQtype()} | ${profile.preset}$dnsWarn"
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
         publishStatus(msg, true)
         LogStore.append(this, "SVC", msg)
