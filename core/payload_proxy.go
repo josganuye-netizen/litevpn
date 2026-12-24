@@ -17,13 +17,14 @@ import (
 )
 
 var (
-	reWsKeyHeader     = regexp.MustCompile(`(?im)(sec-websocket-key:[ \t]*)[^\r\n\[]+`)
-	reDelaySplitToken = regexp.MustCompile(`(?i)\[delay_split\]`)
-	reSplitToken      = regexp.MustCompile(`(?i)\[split\]`)
-	reInstantSplitTok = regexp.MustCompile(`(?i)\[instant_split\]`)
-	payloadErrCount   atomic.Int64
-	payloadLastLog    atomic.Int64
-	payloadOkLogged   atomic.Bool
+	reWsKeyHeader      = regexp.MustCompile(`(?im)(sec-websocket-key:[ \t]*)[^\r\n\[]+`)
+	reDelaySplitToken  = regexp.MustCompile(`(?i)\[delay_split\]`)
+	reSplitToken       = regexp.MustCompile(`(?i)\[split\]`)
+	reInstantSplitTok  = regexp.MustCompile(`(?i)\[instant_split\]`)
+	payloadErrCount    atomic.Int64
+	payloadLastLog     atomic.Int64
+	payloadOkLogged    atomic.Bool
+	payloadStackLogged atomic.Bool
 )
 
 func logPayload(msg string) {
@@ -41,6 +42,7 @@ func startPayloadProxy(ctx context.Context, ln net.Listener, v VlessCfg) error {
 	payloadErrCount.Store(0)
 	payloadLastLog.Store(0)
 	payloadOkLogged.Store(false)
+	payloadStackLogged.Store(false)
 
 	targetHost, targetPort := resolveDialHostPort(v)
 	target := net.JoinHostPort(targetHost, targetPort)
@@ -130,7 +132,9 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 			found101 = true
 			break
 		}
-		logPayload(fmt.Sprintf("non-101 dari %s -> %s (close=%v len=%d chunked=%v)", target, statusLine, connClose, contentLength, chunked))
+		if !payloadOkLogged.Load() || connClose {
+			logPayload(fmt.Sprintf("non-101 dari %s -> %s (close=%v len=%d chunked=%v)", target, statusLine, connClose, contentLength, chunked))
+		}
 		if connClose {
 			return
 		}
@@ -351,10 +355,12 @@ func sendCustomPayload(remote net.Conn, v VlessCfg, origReq string) error {
 		if !strings.HasSuffix(p, "\r\n\r\n") && !strings.HasSuffix(p, "\n\n") && lastClean != "" {
 			p = strings.TrimRight(p, "\r\n") + "\r\n\r\n"
 		}
-		if trailingNonWS {
-			logPayload(fmt.Sprintf("payload tumpuk: %d blok WS (ada blok non-WS di belakang; jika putus pasca-101, cek blok HTTP/ 200 OK)", wsCount))
-		} else if wsCount > 1 {
-			logPayload(fmt.Sprintf("payload tumpuk: %d blok WS dipatch", wsCount))
+		if (trailingNonWS || wsCount > 1) && payloadStackLogged.CompareAndSwap(false, true) {
+			if trailingNonWS {
+				fmt.Printf("[PAYLOAD] payload tumpuk: %d blok WS + blok akhir non-WS\n", wsCount)
+			} else {
+				fmt.Printf("[PAYLOAD] payload tumpuk: %d blok WS dipatch\n", wsCount)
+			}
 		}
 	}
 

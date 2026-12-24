@@ -57,6 +57,10 @@ class MainActivity : Activity() {
     private lateinit var etSni: EditText
     private lateinit var etPayload: EditText
     private lateinit var etProxyHost: EditText
+    private lateinit var cardPayload: LinearLayout
+    private lateinit var tvPayloadSub: TextView
+    private lateinit var cardProxy: LinearLayout
+    private lateinit var tvProxySub: TextView
     private var activeTab = "dnstt"
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
@@ -450,13 +454,13 @@ class MainActivity : Activity() {
         // Baris 6: Toggle TLS
         takeView(findTlsRow())?.let { xrayContainer.addView(it) }
 
-        // Baris 7: Proxy Host untuk payload (opsional)
-        addPair(findXrayText("Proxy Host"), etProxyHost)
-
-        // Baris 8: Custom Payload + chip tag
-        takeView(findXrayText("Custom Payload"))?.let { xrayContainer.addView(it) }
-        takeView(payloadChipScroll)?.let { xrayContainer.addView(it) }
-        takeView(etPayload)?.let { xrayContainer.addView(it) }
+        // Baris 7: Kartu minimalis Payload & Proxy (ketuk untuk edit)
+        takeView(findXrayText("Proxy Host"))
+        takeView(etProxyHost)
+        takeView(findXrayText("Custom Payload"))
+        takeView(payloadChipScroll)
+        takeView(etPayload)
+        xrayContainer.addView(buildPayloadProxyCards())
 
         // Sisanya (jika ada) tetap ditambahkan agar tidak hilang
         toMoveXray.forEach { takeView(it)?.let { rem -> xrayContainer.addView(rem) } }
@@ -526,6 +530,7 @@ class MainActivity : Activity() {
         etSni.setText(p.sni)
         etPayload.setText(p.payload)
         etProxyHost.setText(p.proxyHost)
+        updatePayloadProxyCards()
     }
 
     private fun showImportDialog() {
@@ -928,6 +933,7 @@ class MainActivity : Activity() {
             bgHex = "#1E141A"
         ) {
             etPayload.setText("")
+            updatePayloadProxyCards()
             Toast.makeText(ctx, "Payload direset", Toast.LENGTH_SHORT).show()
         }
         addItem(
@@ -943,7 +949,9 @@ class MainActivity : Activity() {
             etWsPath.setText("/ws")
             etWsHost.setText("")
             etSni.setText("")
+            etProxyHost.setText("")
             etPayload.setText("")
+            updatePayloadProxyCards()
             cbTls.isChecked = false
             Toast.makeText(ctx, "Input Xray / VLESS dibersihkan", Toast.LENGTH_SHORT).show()
         }
@@ -1016,6 +1024,371 @@ class MainActivity : Activity() {
         dialog.window?.setLayout(
             (ctx.resources.displayMetrics.widthPixels * 0.90f).toInt(),
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    private fun dpPx(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun roundedCard(
+        fillHex: String,
+        strokeHex: String,
+        radiusDp: Int,
+        strokeDp: Float = 1f
+    ): GradientDrawable = GradientDrawable().apply {
+        setColor(Color.parseColor(fillHex))
+        cornerRadius = dpPx(radiusDp).toFloat()
+        val sw = (strokeDp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        setStroke(sw, Color.parseColor(strokeHex))
+    }
+
+    private fun buildPayloadProxyCards(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpPx(10)
+                bottomMargin = dpPx(6)
+            }
+        }
+
+        fun makeCard(title: String, marginLeftDp: Int, marginRightDp: Int, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+            val tvTitle = TextView(this).apply {
+                text = title
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#F1F5F9"))
+                maxLines = 1
+            }
+            val tvSub = TextView(this).apply {
+                text = "OFF"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#64748B"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dpPx(2), 0, 0)
+            }
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = dpPx(58)
+                setPadding(dpPx(14), dpPx(10), dpPx(14), dpPx(10))
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    leftMargin = dpPx(marginLeftDp)
+                    rightMargin = dpPx(marginRightDp)
+                }
+                addView(tvTitle)
+                addView(tvSub)
+                setOnClickListener { onClick() }
+            }
+            return box to tvSub
+        }
+
+        val (pCard, pSub) = makeCard("Payload", 0, 5) { showPayloadDialog() }
+        cardPayload = pCard
+        tvPayloadSub = pSub
+
+        val (xCard, xSub) = makeCard("Proxy", 5, 0) { showProxyDialog() }
+        cardProxy = xCard
+        tvProxySub = xSub
+
+        row.addView(cardPayload)
+        row.addView(cardProxy)
+        updatePayloadProxyCards()
+        return row
+    }
+
+    private fun updatePayloadProxyCards() {
+        if (!::cardPayload.isInitialized || !::cardProxy.isInitialized) return
+
+        val rawPayload = etPayload.text.toString()
+        val payloadOn = rawPayload.isNotBlank()
+        val payloadSub = if (!payloadOn) {
+            "OFF"
+        } else {
+            val norm = rawPayload
+                .replace("[crlf]", "\n", ignoreCase = true)
+                .replace("[lfcr]", "\n", ignoreCase = true)
+                .replace("\r\n", "\n")
+            val blocks = norm.split(Regex("\n[ \t]*\n"))
+            val wsCount = blocks.count { b ->
+                b.lines().any { ln ->
+                    val l = ln.trim().lowercase(Locale.ROOT)
+                    l.startsWith("upgrade:") && l.contains("websocket")
+                }
+            }
+            val hasSplit = Regex("""\[(delay_split|instant_split|split)\]""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(rawPayload)
+            when {
+                hasSplit && wsCount > 1 -> "ON • $wsCount WS + Split"
+                hasSplit -> "ON • Split"
+                wsCount > 1 -> "ON • $wsCount WS"
+                else -> "ON • Custom"
+            }
+        }
+        cardPayload.background = if (payloadOn) {
+            roundedCard("#17223B", "#6366F1", 12, 1.5f)
+        } else {
+            roundedCard("#111827", "#273449", 12, 1f)
+        }
+        (cardPayload.getChildAt(0) as? TextView)?.setTextColor(
+            Color.parseColor(if (payloadOn) "#F8FAFC" else "#CBD5E1")
+        )
+        tvPayloadSub.text = payloadSub
+        tvPayloadSub.setTextColor(Color.parseColor(if (payloadOn) "#A5B4FC" else "#64748B"))
+
+        val proxyHost = etProxyHost.text.toString().trim()
+        val proxyOn = proxyHost.isNotEmpty()
+        cardProxy.background = if (proxyOn) {
+            roundedCard("#17223B", "#6366F1", 12, 1.5f)
+        } else {
+            roundedCard("#111827", "#273449", 12, 1f)
+        }
+        (cardProxy.getChildAt(0) as? TextView)?.setTextColor(
+            Color.parseColor(if (proxyOn) "#F8FAFC" else "#CBD5E1")
+        )
+        tvProxySub.text = if (proxyOn) "ON • $proxyHost" else "OFF"
+        tvProxySub.setTextColor(Color.parseColor(if (proxyOn) "#A5B4FC" else "#64748B"))
+    }
+
+    private fun makeDialogBtn(title: String, fillHex: String, strokeHex: String, textHex: String, weight: Float, endMarginDp: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = title
+            gravity = android.view.Gravity.CENTER
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(textHex))
+            setPadding(dpPx(8), dpPx(10), dpPx(8), dpPx(10))
+            background = roundedCard(fillHex, strokeHex, 10, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+                rightMargin = dpPx(endMarginDp)
+            }
+            setOnClickListener { onClick() }
+        }
+
+    private fun showPayloadDialog() {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedCard("#0F172A", "#2B3A55", 16, 1f)
+            setPadding(dpPx(16), dpPx(16), dpPx(16), dpPx(16))
+        }
+        root.addView(TextView(this).apply {
+            text = "Custom Payload"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+        })
+        root.addView(TextView(this).apply {
+            text = "Header WebSocket & multi-segmen (kosong = nonaktif)"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dpPx(2), 0, dpPx(10))
+        })
+
+        val inputBox = EditText(this).apply {
+            hint = "GET [path] [protocol][crlf]Host: [host][crlf]..."
+            setText(etPayload.text.toString())
+            setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 5
+            maxLines = 9
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            typeface = Typeface.MONOSPACE
+            textSize = 12.5f
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            background = roundedCard("#151D30", "#2B3A55", 12, 1f)
+            setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
+        }
+
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun addDlgChip(title: String, fill: String = "#172554", stroke: String = "#0EA5E9", onTap: () -> Unit) {
+            chipRow.addView(TextView(this).apply {
+                text = title
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#E0F2FE"))
+                setPadding(dpPx(9), dpPx(5), dpPx(9), dpPx(5))
+                background = roundedCard(fill, stroke, 8, 1f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    rightMargin = dpPx(6)
+                }
+                setOnClickListener { onTap() }
+            })
+        }
+        fun insertAtCursor(tok: String) {
+            val s = inputBox.selectionStart.coerceAtLeast(0)
+            val e = inputBox.selectionEnd.coerceAtLeast(0)
+            inputBox.text.replace(minOf(s, e), maxOf(s, e), tok)
+        }
+        listOf(
+            "[host]", "[host_port]", "[proxy_host]", "[proxy_port]", "[proxy]",
+            "[port]", "[sni]", "[path]", "[ua]", "[protocol]",
+            "[netData]", "[raw]", "[crlf]", "[lfcr]", "[split]",
+            "[delay_split]", "[instant_split]", "[ws_key]"
+        ).forEach { tok -> addDlgChip(tok) { insertAtCursor(tok) } }
+        addDlgChip("Template WS", "#0C4A6E", "#38BDF8") {
+            inputBox.setText("GET [path] [protocol][crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
+            inputBox.setSelection(inputBox.text.length)
+        }
+        addDlgChip("Template Split", "#0C4A6E", "#38BDF8") {
+            inputBox.setText("GET / [protocol][crlf]Host: [sni][crlf][crlf][split]GET [path] [protocol][crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
+            inputBox.setSelection(inputBox.text.length)
+        }
+        addDlgChip("Hapus", "#450A0A", "#F87171") {
+            inputBox.setText("")
+        }
+
+        root.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dpPx(8)
+            }
+            addView(chipRow)
+        })
+        root.addView(inputBox, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpPx(12)
+            }
+        }
+        btnRow.addView(makeDialogBtn("Hapus", "#450A0A", "#F87171", "#FCA5A5", 0.9f, 6) {
+            inputBox.setText("")
+        })
+        btnRow.addView(makeDialogBtn("Batal", "#1E293B", "#334155", "#CBD5E1", 0.9f, 6) {
+            dialog.dismiss()
+        })
+        btnRow.addView(makeDialogBtn("Simpan", "#4F46E5", "#818CF8", "#FFFFFF", 1.1f, 0) {
+            etPayload.setText(inputBox.text.toString())
+            ProfileStore.save(this@MainActivity, currentProfile())
+            updatePayloadProxyCards()
+            Toast.makeText(
+                this@MainActivity,
+                if (etPayload.text.toString().isBlank()) "Payload dinonaktifkan" else "Payload disimpan",
+                Toast.LENGTH_SHORT
+            ).show()
+            dialog.dismiss()
+        })
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    private fun showProxyDialog() {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedCard("#0F172A", "#2B3A55", 16, 1f)
+            setPadding(dpPx(16), dpPx(16), dpPx(16), dpPx(16))
+        }
+        root.addView(TextView(this).apply {
+            text = "Proxy Host"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F1F5F9"))
+        })
+        root.addView(TextView(this).apply {
+            text = "Format host atau host:port. Kosong = dial langsung ke VLESS Address:Port."
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dpPx(2), 0, dpPx(10))
+        })
+
+        val inputBox = EditText(this).apply {
+            hint = "mis. ava.game.naver.com:80"
+            setText(etProxyHost.text.toString().trim())
+            setSelection(text.length)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_URI or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            background = roundedCard("#151D30", "#2B3A55", 12, 1f)
+            setPadding(dpPx(12), dpPx(11), dpPx(12), dpPx(11))
+        }
+        root.addView(inputBox, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpPx(12)
+            }
+        }
+        btnRow.addView(makeDialogBtn("Kosongkan", "#450A0A", "#F87171", "#FCA5A5", 1.0f, 6) {
+            inputBox.setText("")
+        })
+        btnRow.addView(makeDialogBtn("Batal", "#1E293B", "#334155", "#CBD5E1", 0.9f, 6) {
+            dialog.dismiss()
+        })
+        btnRow.addView(makeDialogBtn("Simpan", "#4F46E5", "#818CF8", "#FFFFFF", 1.1f, 0) {
+            val valHost = inputBox.text.toString().trim()
+            etProxyHost.setText(valHost)
+            ProfileStore.save(this@MainActivity, currentProfile())
+            updatePayloadProxyCards()
+            Toast.makeText(
+                this@MainActivity,
+                if (valHost.isEmpty()) "Proxy dinonaktifkan" else "Proxy disimpan",
+                Toast.LENGTH_SHORT
+            ).show()
+            dialog.dismiss()
+        })
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
         )
     }
 
