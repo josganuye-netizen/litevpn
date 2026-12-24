@@ -128,6 +128,12 @@ class MainActivity : Activity() {
         }
         topButtons.addView(btnStart, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topButtons.addView(btnStop, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val btnSettings = android.widget.Button(this).apply {
+            text = "⚙"
+            tag = "settings_btn"
+            setOnClickListener { showSettingsDialog() }
+        }
+        topButtons.addView(btnSettings, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f))
 
         val btnImport = Button(this).apply {
             text = "Impor Link (maxdns / vless / dnstt / JSON)"
@@ -179,6 +185,68 @@ class MainActivity : Activity() {
         etPayload = input("Custom Payload (opsional, mis. GET /ws HTTP/1.1[crlf]...)", saved.payload).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
+        }
+        val vlessSectionHeader = android.widget.TextView(this).apply {
+            text = "DIRECT VLESS WS & CUSTOM PAYLOAD"
+            tag = "section"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val btnUseDirect = android.widget.Button(this).apply {
+            text = "Pakai Mode Direct (Kosongkan DNSTT)"
+            tag = "mode_btn"
+            setOnClickListener {
+                etDomain.setText("")
+                etPubkey.setText("")
+                etVlessAddress.requestFocus()
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Mode Direct aktif — isi Address, Port, UUID & Payload",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        etVlessPort.inputType = InputType.TYPE_CLASS_NUMBER
+        etPayload.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        etPayload.minLines = 4
+        etPayload.typeface = Typeface.MONOSPACE
+
+        val payloadChipRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+        }
+        fun addChip(title: String, onTap: () -> Unit) {
+            val b = android.widget.Button(this).apply {
+                text = title
+                tag = "chip"
+                setOnClickListener { onTap() }
+            }
+            payloadChipRow.addView(
+                b,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        fun insertTag(t: String) {
+            val start = etPayload.selectionStart.coerceAtLeast(0)
+            val end = etPayload.selectionEnd.coerceAtLeast(0)
+            etPayload.text.replace(minOf(start, end), maxOf(start, end), t)
+        }
+        listOf("[host]", "[sni]", "[path]", "[ua]", "[protocol]", "[crlf]", "[split]", "[delay_split]", "[ws_key]")
+            .forEach { t -> addChip(t) { insertTag(t) } }
+        addChip("Template WS") {
+            etPayload.setText("GET [path] [protocol][crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
+        }
+        addChip("Template Split") {
+            etPayload.setText("GET / [protocol][crlf]Host: [sni][crlf][crlf][split]GET [path] [protocol][crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
+        }
+        addChip("Hapus") {
+            etPayload.setText("")
+        }
+        val payloadChipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(payloadChipRow)
         }
 
         applyQtypeToUi(saved.normalizedQtype())
@@ -249,6 +317,12 @@ class MainActivity : Activity() {
             label("WS Path"), etWsPath,
             label("WS Host / SNI"), etWsHost,
             cbTls,
+            vlessSectionHeader,
+            btnUseDirect,
+            label("VLESS Address (Direct / Bug Host / IP)"), etVlessAddress,
+            label("VLESS Port (Direct)"), etVlessPort,
+            label("SNI (TLS / ServerName)"), etSni,
+            label("Custom Payload (Tag Cepat & Multi-Segmen)"), payloadChipScroll, etPayload,
             label("Log Live (otomatis refresh saat layar terbuka)"),
             logHeader
         ).forEach { root.addView(it, wrap) }
@@ -482,6 +556,51 @@ class MainActivity : Activity() {
         startForegroundService(i)
     }
 
+    private fun showSettingsDialog() {
+        val items = arrayOf(
+            "Simpan Profil Saat Ini",
+            "Gunakan Mode Direct VLESS",
+            "Reset Field Payload",
+            "Bersihkan Semua Input DNSTT",
+            "Info Versi & Fitur"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Pengaturan LiteVPN")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        ProfileStore.save(this, currentProfile())
+                        Toast.makeText(this, "Profil disimpan", Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> {
+                        etDomain.setText("")
+                        etPubkey.setText("")
+                        etVlessAddress.requestFocus()
+                        Toast.makeText(this, "Mode Direct aktif", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        etPayload.setText("")
+                        Toast.makeText(this, "Payload direset", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        etDomain.setText("")
+                        etPubkey.setText("")
+                        etManualResolver.setText("")
+                        Toast.makeText(this, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
+                    }
+                    4 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("LiteVPN Mod")
+                            .setMessage("Engine: DNSTT + Direct VLESS WS\nFitur: Custom Payload, Auto-Reconnect, UI Minimalis")
+                            .setPositiveButton("Tutup", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
     private fun applyModTheme() {
         val bgColor = Color.parseColor("#0B1020")
         val cardColor = Color.parseColor("#151D30")
@@ -495,7 +614,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.parseColor("#080C18")
         window.navigationBarColor = Color.parseColor("#080C18")
 
-        fun rounded(color: Int, stroke: Int = 0, radius: Float = 24f) = GradientDrawable().apply {
+        fun rounded(color: Int, stroke: Int = 0, radius: Float = 18f) = GradientDrawable().apply {
             setColor(color)
             cornerRadius = radius
             if (stroke != 0) setStroke(2, stroke)
@@ -505,31 +624,84 @@ class MainActivity : Activity() {
             when (v) {
                 is android.widget.Button -> {
                     val t = v.text.toString().uppercase()
-                    v.isAllCaps = true
-                    v.setTextColor(Color.WHITE)
-                    v.elevation = 6f
-                    when {
-                        "START" in t -> v.background = rounded(startColor, Color.parseColor("#34D399"), 28f)
-                        "STOP" in t -> v.background = rounded(stopColor, Color.parseColor("#F87171"), 28f)
-                        "IMPOR" in t || "IMPORT" in t -> v.background = rounded(importColor, Color.parseColor("#818CF8"), 28f)
-                        else -> v.background = rounded(Color.parseColor("#1E293B"), strokeColor, 22f)
+                    val lp = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+                    v.minimumWidth = 0
+                    v.minWidth = 0
+                    v.minimumHeight = 0
+                    v.minHeight = 0
+                    v.elevation = 2f
+                    when (v.tag) {
+                        "chip" -> {
+                            v.isAllCaps = false
+                            v.textSize = 10.5f
+                            v.setPadding(18, 8, 18, 8)
+                            v.setTextColor(Color.parseColor("#E0F2FE"))
+                            v.background = when {
+                                "TEMPLATE" in t -> rounded(Color.parseColor("#0C4A6E"), Color.parseColor("#38BDF8"), 14f)
+                                t == "HAPUS" -> rounded(Color.parseColor("#450A0A"), Color.parseColor("#F87171"), 14f)
+                                else -> rounded(Color.parseColor("#172554"), Color.parseColor("#0EA5E9"), 14f)
+                            }
+                            lp?.setMargins(0, 4, 8, 6)
+                        }
+                        "settings_btn" -> {
+                            v.isAllCaps = false
+                            v.textSize = 16f
+                            v.setPadding(0, 12, 0, 12)
+                            v.setTextColor(Color.parseColor("#E2E8F0"))
+                            v.background = rounded(Color.parseColor("#1E293B"), strokeColor, 18f)
+                            lp?.setMargins(6, 6, 4, 6)
+                        }
+                        "mode_btn" -> {
+                            v.isAllCaps = false
+                            v.textSize = 12f
+                            v.setPadding(20, 12, 20, 12)
+                            v.setTextColor(Color.WHITE)
+                            v.background = rounded(Color.parseColor("#0284C7"), Color.parseColor("#38BDF8"), 16f)
+                            lp?.setMargins(0, 6, 0, 8)
+                        }
+                        else -> {
+                            v.isAllCaps = false
+                            v.textSize = 12f
+                            v.setPadding(18, 12, 18, 12)
+                            v.setTextColor(Color.WHITE)
+                            v.background = when {
+                                "START" in t -> rounded(startColor, Color.parseColor("#34D399"), 18f)
+                                "STOP" in t -> rounded(stopColor, Color.parseColor("#F87171"), 18f)
+                                "IMPOR" in t || "IMPORT" in t -> rounded(importColor, Color.parseColor("#818CF8"), 18f)
+                                else -> rounded(Color.parseColor("#1E293B"), strokeColor, 14f)
+                            }
+                            lp?.setMargins(5, 6, 5, 6)
+                        }
                     }
+                    if (lp != null) v.layoutParams = lp
                 }
                 is EditText -> {
-                    v.background = rounded(cardColor, strokeColor, 20f)
+                    v.background = rounded(cardColor, strokeColor, 16f)
                     v.setTextColor(Color.parseColor("#F1F5F9"))
                     v.setHintTextColor(Color.parseColor("#64748B"))
-                    v.setPadding(28, 22, 28, 22)
+                    v.setPadding(24, 18, 24, 18)
                 }
                 is CheckBox -> {
                     v.setTextColor(Color.parseColor("#E2E8F0"))
                 }
                 is android.widget.TextView -> {
                     val t = v.text.toString()
-                    if (t.startsWith("Status:")) {
-                        v.setTextColor(if ("Terhubung" in t || "Aktif" in t) Color.parseColor("#34D399") else Color.parseColor("#FBBF24"))
-                    } else if (t == "LiteVPN") {
-                        v.setTextColor(accentText)
+                    when {
+                        v.tag == "section" -> {
+                            v.setTextColor(accentText)
+                            v.background = rounded(Color.parseColor("#111C35"), Color.parseColor("#0EA5E9"), 14f)
+                            v.setPadding(20, 12, 20, 12)
+                            (v.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                                lp.setMargins(0, 22, 0, 6)
+                                v.layoutParams = lp
+                            }
+                        }
+                        t.startsWith("Status:") -> {
+                            v.setTextColor(if ("Terhubung" in t || "Aktif" in t) Color.parseColor("#34D399") else Color.parseColor("#FBBF24"))
+                        }
+                        t == "LiteVPN" -> {
+                            v.setTextColor(accentText)
+                        }
                     }
                 }
                 is android.view.ViewGroup -> {
