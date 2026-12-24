@@ -50,6 +50,10 @@ class MainActivity : Activity() {
     private lateinit var etUuid: EditText
     private lateinit var etWsPath: EditText
     private lateinit var etWsHost: EditText
+    private lateinit var etVlessAddress: EditText
+    private lateinit var etVlessPort: EditText
+    private lateinit var etSni: EditText
+    private lateinit var etPayload: EditText
     private lateinit var cbTls: CheckBox
     private lateinit var tvStatus: TextView
     private lateinit var tvLog: TextView
@@ -167,6 +171,13 @@ class MainActivity : Activity() {
             text = "Aktifkan TLS (WSS)"
             isChecked = saved.tls
         }
+        etVlessAddress = input("VLESS Address (Direct, kosongkan jika DNSTT)", saved.vlessAddress)
+        etVlessPort = input("VLESS Port (Direct, default 443)", saved.vlessPort.toString())
+        etSni = input("SNI (opsional, untuk Direct TLS)", saved.sni)
+        etPayload = input("Custom Payload (opsional, mis. GET /ws HTTP/1.1[crlf]...)", saved.payload).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+        }
 
         applyQtypeToUi(saved.normalizedQtype())
 
@@ -243,6 +254,7 @@ class MainActivity : Activity() {
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (220 * d).toInt()))
 
         setContentView(ScrollView(this).apply { addView(root) })
+        applyModTheme()
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -289,6 +301,10 @@ class MainActivity : Activity() {
         etWsPath.setText(p.wsPath)
         etWsHost.setText(p.wsHost)
         cbTls.isChecked = p.tls
+        etVlessAddress.setText(p.vlessAddress)
+        etVlessPort.setText(p.vlessPort.toString())
+        etSni.setText(p.sni)
+        etPayload.setText(p.payload)
     }
 
     private fun showImportDialog() {
@@ -381,13 +397,17 @@ class MainActivity : Activity() {
         uuid = etUuid.text.toString().trim(),
         wsPath = etWsPath.text.toString().trim(),
         wsHost = etWsHost.text.toString().trim(),
-        tls = cbTls.isChecked
+        tls = cbTls.isChecked,
+        vlessAddress = etVlessAddress.text.toString().trim(),
+        vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
+        sni = etSni.text.toString().trim(),
+        payload = etPayload.text.toString()
     )
 
     private fun onStartClicked() {
         val p = currentProfile()
-        if (p.domain.isBlank()) {
-            Toast.makeText(this, "DNSTT Domain wajib diisi", Toast.LENGTH_SHORT).show()
+        if (p.domain.isBlank() && p.vlessAddress.isBlank()) {
+            Toast.makeText(this, "Isi DNSTT Domain atau VLESS Address", Toast.LENGTH_SHORT).show()
             return
         }
         if (!LinkImporter.isValidPubkey(p.pubkeyHex)) {
@@ -453,6 +473,69 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_WS_PATH, p.wsPath)
             .putExtra(LiteVpnService.EXTRA_WS_HOST, p.wsHost)
             .putExtra(LiteVpnService.EXTRA_TLS, p.tls)
+            .putExtra(LiteVpnService.EXTRA_VLESS_ADDRESS, p.vlessAddress)
+            .putExtra(LiteVpnService.EXTRA_VLESS_PORT, p.vlessPort)
+            .putExtra(LiteVpnService.EXTRA_SNI, p.sni)
+            .putExtra(LiteVpnService.EXTRA_PAYLOAD, p.payload)
         startForegroundService(i)
     }
+
+    private fun applyModTheme() {
+        val bgColor = Color.parseColor("#0B1020")
+        val cardColor = Color.parseColor("#151D30")
+        val strokeColor = Color.parseColor("#2B3A55")
+        val startColor = Color.parseColor("#10B981")
+        val stopColor = Color.parseColor("#EF4444")
+        val importColor = Color.parseColor("#6366F1")
+        val accentText = Color.parseColor("#38BDF8")
+
+        window.decorView.setBackgroundColor(bgColor)
+        window.statusBarColor = Color.parseColor("#080C18")
+        window.navigationBarColor = Color.parseColor("#080C18")
+
+        fun rounded(color: Int, stroke: Int = 0, radius: Float = 24f) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+            if (stroke != 0) setStroke(2, stroke)
+        }
+
+        fun styleTree(v: android.view.View) {
+            when (v) {
+                is android.widget.Button -> {
+                    val t = v.text.toString().uppercase()
+                    v.isAllCaps = true
+                    v.setTextColor(Color.WHITE)
+                    v.elevation = 6f
+                    when {
+                        "START" in t -> v.background = rounded(startColor, Color.parseColor("#34D399"), 28f)
+                        "STOP" in t -> v.background = rounded(stopColor, Color.parseColor("#F87171"), 28f)
+                        "IMPOR" in t || "IMPORT" in t -> v.background = rounded(importColor, Color.parseColor("#818CF8"), 28f)
+                        else -> v.background = rounded(Color.parseColor("#1E293B"), strokeColor, 22f)
+                    }
+                }
+                is EditText -> {
+                    v.background = rounded(cardColor, strokeColor, 20f)
+                    v.setTextColor(Color.parseColor("#F1F5F9"))
+                    v.setHintTextColor(Color.parseColor("#64748B"))
+                    v.setPadding(28, 22, 28, 22)
+                }
+                is CheckBox -> {
+                    v.setTextColor(Color.parseColor("#E2E8F0"))
+                }
+                is android.widget.TextView -> {
+                    val t = v.text.toString()
+                    if (t.startsWith("Status:")) {
+                        v.setTextColor(if ("Terhubung" in t || "Aktif" in t) Color.parseColor("#34D399") else Color.parseColor("#FBBF24"))
+                    } else if (t == "LiteVPN") {
+                        v.setTextColor(accentText)
+                    }
+                }
+                is android.view.ViewGroup -> {
+                    for (i in 0 until v.childCount) styleTree(v.getChildAt(i))
+                }
+            }
+        }
+        window.decorView.post { styleTree(window.decorView) }
+    }
+
 }

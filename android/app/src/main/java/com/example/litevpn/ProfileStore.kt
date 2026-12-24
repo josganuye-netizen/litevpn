@@ -14,7 +14,11 @@ data class TunnelProfile(
     val uuid: String = "",
     val wsPath: String = "/ws",
     val wsHost: String = "",
-    val tls: Boolean = false
+    val tls: Boolean = false,
+    val vlessAddress: String = "",
+    val vlessPort: Int = 443,
+    val sni: String = "",
+    val payload: String = ""
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -27,13 +31,16 @@ data class TunnelProfile(
             .put("mode", "kcp")
             .put("test_handshake_only", false)
 
+        val isDirect = domain.isBlank() && vlessAddress.isNotBlank()
         val vless = JSONObject()
-            .put("address", "127.0.0.1")
-            .put("port", 443)
+            .put("address", if (isDirect) vlessAddress.trim() else "127.0.0.1")
+            .put("port", if (isDirect) vlessPort else 443)
             .put("uuid", uuid.trim())
             .put("ws_path", if (wsPath.isBlank()) "/" else wsPath.trim())
             .put("ws_host", wsHost.trim())
+            .put("sni", sni.trim())
             .put("tls", tls)
+            .put("payload", payload)
 
         return JSONObject()
             .put("socks_listen", "127.0.0.1:10808")
@@ -59,7 +66,11 @@ object ProfileStore {
             uuid = sp.getString("uuid", "") ?: "",
             wsPath = sp.getString("ws_path", "/ws") ?: "/ws",
             wsHost = sp.getString("ws_host", "") ?: "",
-            tls = sp.getBoolean("tls", false)
+            tls = sp.getBoolean("tls", false),
+            vlessAddress = sp.getString("vless_address", "") ?: "",
+            vlessPort = sp.getInt("vless_port", 443),
+            sni = sp.getString("sni", "") ?: "",
+            payload = sp.getString("payload", "") ?: ""
         )
     }
 
@@ -75,6 +86,10 @@ object ProfileStore {
             .putString("ws_path", p.wsPath.trim())
             .putString("ws_host", p.wsHost.trim())
             .putBoolean("tls", p.tls)
+            .putString("vless_address", p.vlessAddress.trim())
+            .putInt("vless_port", if (p.vlessPort in 1..65535) p.vlessPort else 443)
+            .putString("sni", p.sni.trim())
+            .putString("payload", p.payload)
             .apply()
     }
 }

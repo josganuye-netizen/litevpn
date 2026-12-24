@@ -39,6 +39,10 @@ class LiteVpnService : VpnService() {
         const val EXTRA_WS_PATH = "ws_path"
         const val EXTRA_WS_HOST = "ws_host"
         const val EXTRA_TLS = "tls"
+        const val EXTRA_VLESS_ADDRESS = "vless_address"
+        const val EXTRA_VLESS_PORT = "vless_port"
+        const val EXTRA_SNI = "sni"
+        const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_RUNNING = "running"
 
@@ -85,7 +89,11 @@ class LiteVpnService : VpnService() {
                     uuid = intent.getStringExtra(EXTRA_UUID) ?: "",
                     wsPath = intent.getStringExtra(EXTRA_WS_PATH) ?: "/ws",
                     wsHost = intent.getStringExtra(EXTRA_WS_HOST) ?: "",
-                    tls = intent.getBooleanExtra(EXTRA_TLS, false)
+                    tls = intent.getBooleanExtra(EXTRA_TLS, false),
+            vlessAddress = intent.getStringExtra(EXTRA_VLESS_ADDRESS) ?: "",
+            vlessPort = intent.getIntExtra(EXTRA_VLESS_PORT, 443),
+            sni = intent.getStringExtra(EXTRA_SNI) ?: "",
+            payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: ""
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)
@@ -123,11 +131,19 @@ class LiteVpnService : VpnService() {
         killCore()
         if (!canContinue(seq)) return
 
-        val res = ResolverManager.resolve(this, profile.resolverMode, profile.manualResolver, profile.domain)
-        val dnsWarn = if (res.privateDnsActive) " (Private DNS aktif)" else ""
-        LogStore.append(this, "DNS", "Terpilih ${res.address} via ${res.source}$dnsWarn")
+        val isDirectVless = profile.domain.isBlank() && profile.vlessAddress.isNotBlank()
+        val res = if (isDirectVless) {
+            LogStore.append(this, "VLESS", "Mode direct: ${profile.vlessAddress}:${profile.vlessPort} (payload=${profile.payload.isNotBlank()})")
+            null
+        } else {
+            val r = ResolverManager.resolve(this, profile.resolverMode, profile.manualResolver, profile.domain)
+            val w = if (r.privateDnsActive) " (Private DNS aktif)" else ""
+            LogStore.append(this, "DNS", "Terpilih ${r.address} via ${r.source}$w")
+            r
+        }
+        val dnsWarn = if (res?.privateDnsActive == true) " (Private DNS aktif)" else ""
 
-        val (coreOk, coreErr) = startCore(profile, res.address, seq)
+        val (coreOk, coreErr) = startCore(profile, res?.address ?: "", seq)
         if (!canContinue(seq)) {
             killCore()
             return
