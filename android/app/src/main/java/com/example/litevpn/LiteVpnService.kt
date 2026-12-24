@@ -169,6 +169,9 @@ class LiteVpnService : VpnService() {
             .addRoute("0.0.0.0", 0)
         if (resolverHost.isNotEmpty()) {
             builder.addDnsServer(resolverHost)
+        } else {
+            builder.addDnsServer("1.1.1.1")
+            builder.addDnsServer("1.0.0.1")
         }
         val pfd = builder
             .addDisallowedApplication(packageName)
