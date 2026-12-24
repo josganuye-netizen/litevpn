@@ -123,16 +123,24 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	if err != nil {
 		return fmt.Errorf("resolve UDP %q: %w", opt.Resolver, err)
 	}
-	udpConn, err := net.ListenUDP("udp", nil)
-	if err != nil {
-		return fmt.Errorf("listen UDP: %w", err)
+	var udpConn net.PacketConn
+	nSockets := 8
+	if mconn, merr := NewMultiUDPConn(nSockets); merr == nil {
+		log.Printf("using MultiUDPConn (%d sockets)", nSockets)
+		udpConn = multiUDPPacketConn{mconn}
+	} else {
+		log.Printf("MultiUDPConn gagal (%v), fallback 1 socket", merr)
+		lc, lerr := net.ListenUDP("udp", nil)
+		if lerr != nil {
+			return fmt.Errorf("listen UDP: %w", lerr)
+		}
+		if opt.UDPBufBytes > 0 {
+			_ = lc.SetReadBuffer(opt.UDPBufBytes)
+			_ = lc.SetWriteBuffer(opt.UDPBufBytes)
+		}
+		udpConn = lc
 	}
 	defer udpConn.Close()
-
-	if opt.UDPBufBytes > 0 {
-		_ = udpConn.SetReadBuffer(opt.UDPBufBytes)
-		_ = udpConn.SetWriteBuffer(opt.UDPBufBytes)
-	}
 
 	pconn := NewDNSPacketConn(udpConn, remoteAddr, domain)
 	defer pconn.Close()

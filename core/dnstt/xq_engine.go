@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -340,3 +341,33 @@ func RandomSeed() byte {
 	_, _ = rand.Read(b[:])
 	return b[0]
 }
+
+// multiUDPPacketConn mengadaptasi *MultiUDPConn agar memenuhi net.PacketConn.
+type multiUDPPacketConn struct {
+	*MultiUDPConn
+}
+
+func (w multiUDPPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	data, addr, ok := w.MultiUDPConn.ReadPacket()
+	if !ok {
+		return 0, nil, io.EOF
+	}
+	n := copy(p, data)
+	return n, addr, nil
+}
+
+func (w multiUDPPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	ua, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return 0, errors.New("multiUDPPacketConn: alamat bukan *net.UDPAddr")
+	}
+	return w.MultiUDPConn.WriteTo(p, ua)
+}
+
+func (w multiUDPPacketConn) LocalAddr() net.Addr {
+	return &net.UDPAddr{}
+}
+
+func (w multiUDPPacketConn) SetDeadline(t time.Time) error      { return nil }
+func (w multiUDPPacketConn) SetReadDeadline(t time.Time) error  { return nil }
+func (w multiUDPPacketConn) SetWriteDeadline(t time.Time) error { return nil }
