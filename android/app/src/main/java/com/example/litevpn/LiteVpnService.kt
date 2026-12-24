@@ -155,7 +155,7 @@ class LiteVpnService : VpnService() {
 
         publishStatus("Membuat interface TUN...", true)
         LogStore.append(this, "TUN", "Membuka tun0 mtu=1380")
-        val resolverHost = res?.address.trim().let {
+        val resolverHost = (res?.address ?: "").trim().let {
             when {
                 it.startsWith("[") && it.contains("]") -> it.substringAfter("[").substringBefore("]")
                 it.count { ch -> ch == ':' } == 1 -> it.substringBefore(":")
@@ -347,18 +347,18 @@ class LiteVpnService : VpnService() {
                         network
                     )
                     LogStore.append(this@LiteVpnService, "NET", "Reconnect resolver=${res?.address} (${res?.source})")
-                    val (ok, err) = startCore(p, res?.address, seq)
+                    val (ok, err) = startCore(p, res?.address ?: "", seq)
                     if (!canContinue(seq)) {
                         killCore()
                         return@execute
                     }
                     if (ok) {
-                        val warn = if (res?.privateDnsActive) " (Private DNS aktif)" else ""
+                        val warn = if (res?.privateDnsActive == true) " (Private DNS aktif)" else ""
                         val msg = "Aktif (reconnect) | ${res?.address} | ${p.normalizedQtype()} | ${p.preset}$warn"
                         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
                         publishStatus(msg, true)
                     } else {
-                        handleStopRequest("Reconnect gagal: ${err.ifEmpty { res?.address }}")
+                        handleStopRequest("Reconnect gagal: ${err.ifEmpty { res?.address ?: "" }}")
                     }
                 }
             }
