@@ -40,7 +40,12 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 	if v.TLS {
 		security = "tls"
 		tlsSettings = map[string]any{
-			"serverName": v.WSHost,
+			"serverName": func() string {
+				if v.SNI != "" {
+					return v.SNI
+				}
+				return v.WSHost
+			}(),
 		}
 	}
 

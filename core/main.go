@@ -37,7 +37,9 @@ type VlessCfg struct {
 	UUID    string `json:"uuid"`
 	WSPath  string `json:"ws_path"`
 	WSHost  string `json:"ws_host"`
+	SNI     string `json:"sni"`
 	TLS     bool   `json:"tls"`
+	Payload string `json:"payload"`
 }
 
 type Preset struct {
@@ -123,9 +125,43 @@ func main() {
 	}
 
 	dnsttErr := make(chan error, 1)
-	go func() {
-		dnsttErr <- startDNSTTBridge(ctx, ln, cfg.DNS, p)
-	}()
+	xrayTLS := cfg.VLESS.TLS
+	runWithReconnect := func(name string, fn func() error) {
+		backoff := time.Second
+		for {
+			err := fn()
+			if ctx.Err() != nil {
+				dnsttErr <- nil
+				return
+			}
+			fmt.Printf("WARN %s putus (%v), auto-reconnect dalam %v...\n", name, err, backoff)
+			select {
+			case <-ctx.Done():
+				dnsttErr <- nil
+				return
+			case <-time.After(backoff):
+			}
+			if backoff < 5*time.Second {
+				backoff *= 2
+				if backoff > 5*time.Second {
+					backoff = 5 * time.Second
+				}
+			}
+		}
+	}
+	if cfg.DNS.Domain != "" {
+		go runWithReconnect("dnstt", func() error {
+			return startDNSTTBridge(ctx, ln, cfg.DNS, p)
+		})
+	} else if cfg.VLESS.Payload != "" {
+		xrayTLS = false
+		go runWithReconnect("payload-proxy", func() error {
+			return startPayloadProxy(ctx, ln, cfg.VLESS)
+		})
+	} else {
+		bridgeHost = cfg.VLESS.Address
+		bridgePortStr = fmt.Sprintf("%d", cfg.VLESS.Port)
+	}
 
 	if cfg.DNS.TestHandshakeOnly {
 		conn, err := net.DialTimeout("tcp", ln.Addr().String(), 10*time.Second)
@@ -141,7 +177,9 @@ func main() {
 		return
 	}
 
-	xrayInst, err := startXrayMinimal(cfg.SocksListen, bridgeHost, bridgePortStr, cfg.VLESS)
+	vForXray := cfg.VLESS
+	vForXray.TLS = xrayTLS
+	xrayInst, err := startXrayMinimal(cfg.SocksListen, bridgeHost, bridgePortStr, vForXray)
 	if err != nil {
 		fmt.Printf("ERR xray start: %v\n", err)
 		os.Exit(1)
