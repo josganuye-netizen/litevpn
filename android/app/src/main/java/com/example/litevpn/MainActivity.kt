@@ -56,6 +56,11 @@ class MainActivity : Activity() {
     private lateinit var etVlessPort: EditText
     private lateinit var etSni: EditText
     private lateinit var etPayload: EditText
+    private var activeTab = "dnstt"
+    private lateinit var btnTabDnstt: android.widget.Button
+    private lateinit var btnTabXray: android.widget.Button
+    private lateinit var dnsttContainer: android.widget.LinearLayout
+    private lateinit var xrayContainer: android.widget.LinearLayout
     private lateinit var cbTls: CheckBox
     private lateinit var tvStatus: TextView
     private lateinit var tvLog: TextView
@@ -305,7 +310,8 @@ class MainActivity : Activity() {
         listOf(
             tvStatus,
             topButtons,
-            btnImport,
+            // btnImport dipindah ke menu Settings
+
             label("DNSTT Domain"), etDomain,
             label("DNSTT Pubkey (Hex 64 karakter)"), etPubkey,
             label("Mode Resolver"), spResolverMode,
@@ -328,6 +334,57 @@ class MainActivity : Activity() {
         ).forEach { root.addView(it, wrap) }
 
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (220 * d).toInt()))
+
+        val tabRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+        }
+        btnTabDnstt = android.widget.Button(this).apply {
+            text = "DNSTT"
+            tag = "tab_dnstt"
+            setOnClickListener { switchTab("dnstt") }
+        }
+        btnTabXray = android.widget.Button(this).apply {
+            text = "XRAY / VLESS"
+            tag = "tab_xray"
+            setOnClickListener { switchTab("xray") }
+        }
+        tabRow.addView(btnTabDnstt, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tabRow.addView(btnTabXray, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        dnsttContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        xrayContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+
+        // Pisahkan view milik DNSTT vs XRAY dari root sebelum logHeader/logScroll
+        var mode = "top"
+        val toMoveDnstt = mutableListOf<View>()
+        val toMoveXray = mutableListOf<View>()
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            val txt = (child as? android.widget.TextView)?.text?.toString() ?: ""
+            if (txt.startsWith("DNSTT Domain")) mode = "dnstt"
+            else if (txt.startsWith("VLESS UUID") || child.tag == "section") mode = "xray"
+            else if (txt.startsWith("Log Live")) mode = "bottom"
+
+            if (mode == "dnstt") toMoveDnstt.add(child)
+            else if (mode == "xray") toMoveXray.add(child)
+        }
+        toMoveDnstt.forEach {
+            root.removeView(it)
+            dnsttContainer.addView(it)
+        }
+        toMoveXray.forEach {
+            root.removeView(it)
+            xrayContainer.addView(it)
+        }
+
+        val insertAt = (if (root.childCount > 2) 3 else root.childCount)
+        root.addView(tabRow, insertAt)
+        root.addView(dnsttContainer, insertAt + 1)
+        root.addView(xrayContainer, insertAt + 2)
+
+        // Default tab mengikuti profil tersimpan
+        val initialTab = if (saved.domain.isBlank() && saved.vlessAddress.isNotBlank()) "xray" else "dnstt"
+        switchTab(initialTab)
 
         setContentView(ScrollView(this).apply { addView(root) })
         applyModTheme()
@@ -486,12 +543,15 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Isi DNSTT Domain atau VLESS Address", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!LinkImporter.isValidPubkey(p.pubkeyHex)) {
+        val isDirectVless = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+        if (!isDirectVless) {
+            if (!LinkImporter.isValidPubkey(p.pubkeyHex)) {
             val msg = "Pubkey harus 64 karakter hex (bukan UUID)"
             LogStore.append(this, "UI", msg)
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             refreshLog(forceScroll = true)
             return
+            }
         }
         if (!LinkImporter.isValidQtype(p.qtype)) {
             val msg = "QType tidak valid: ${p.qtype} (contoh: TXT, NULL, CNAME, atau 1-65535)"
@@ -539,8 +599,8 @@ class MainActivity : Activity() {
     private fun launchService(p: TunnelProfile) {
         val i = Intent(this, LiteVpnService::class.java)
             .setAction(LiteVpnService.ACTION_START)
-            .putExtra(LiteVpnService.EXTRA_DOMAIN, p.domain)
-            .putExtra(LiteVpnService.EXTRA_PUBKEY, p.pubkeyHex)
+            .putExtra(LiteVpnService.EXTRA_DOMAIN, if (activeTab == "xray") "" else p.domain)
+            .putExtra(LiteVpnService.EXTRA_PUBKEY, if (activeTab == "xray") "" else p.pubkeyHex)
             .putExtra(LiteVpnService.EXTRA_RESOLVER_MODE, p.resolverMode)
             .putExtra(LiteVpnService.EXTRA_MANUAL_RESOLVER, p.manualResolver)
             .putExtra(LiteVpnService.EXTRA_QTYPE, p.normalizedQtype())
@@ -599,6 +659,15 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Tutup", null)
             .show()
+    }
+
+    private fun switchTab(tab: String) {
+        activeTab = tab
+        if (::dnsttContainer.isInitialized && ::xrayContainer.isInitialized) {
+            dnsttContainer.visibility = if (tab == "dnstt") View.VISIBLE else View.GONE
+            xrayContainer.visibility = if (tab == "xray") View.VISIBLE else View.GONE
+        }
+        applyModTheme()
     }
 
     private fun applyModTheme() {
