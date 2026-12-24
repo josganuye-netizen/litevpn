@@ -697,53 +697,288 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        val items = arrayOf(
-            "Impor Link (VLESS / Xray / DNSTT / JSON)",
-            "Simpan Profil Saat Ini",
-            "Gunakan Mode Direct VLESS",
-            "Reset Field Payload",
-            "Bersihkan Semua Input DNSTT",
-            "Info Versi & Fitur"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Pengaturan LiteVPN")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> {
-                        showImportDialog()
-                    }
-                    1 -> {
-                        ProfileStore.save(this, currentProfile())
-                        Toast.makeText(this, "Profil disimpan", Toast.LENGTH_SHORT).show()
-                    }
-                    2 -> {
-                        switchTab("xray")
-                        etDomain.setText("")
-                        etPubkey.setText("")
-                        etVlessAddress.requestFocus()
-                        Toast.makeText(this, "Mode Direct aktif", Toast.LENGTH_SHORT).show()
-                    }
-                    3 -> {
-                        etPayload.setText("")
-                        Toast.makeText(this, "Payload direset", Toast.LENGTH_SHORT).show()
-                    }
-                    4 -> {
-                        etDomain.setText("")
-                        etPubkey.setText("")
-                        etManualResolver.setText("")
-                        Toast.makeText(this, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
-                    }
-                    5 -> {
-                        AlertDialog.Builder(this)
-                            .setTitle("LiteVPN Mod")
-                            .setMessage("Engine: DNSTT + Direct VLESS WS\nFitur: Custom Payload, Auto-Reconnect, UI Minimalis")
-                            .setPositiveButton("Tutup", null)
-                            .show()
-                    }
+        val ctx = this
+        val dp = { v: Int ->
+            android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP,
+                v.toFloat(),
+                ctx.resources.displayMetrics
+            ).toInt()
+        }
+        val dialog = android.app.Dialog(ctx)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val root = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(16))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#2B3A55"))
+            }
+        }
+
+        root.addView(android.widget.TextView(ctx).apply {
+            text = "Pengaturan LiteVPN"
+            setTextColor(Color.parseColor("#F1F5F9"))
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        root.addView(android.widget.TextView(ctx).apply {
+            text = "Kelola impor konfigurasi, profil, dan reset input"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val scroll = android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+        }
+        val listWrap = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+
+        fun addSection(label: String) {
+            listWrap.addView(android.widget.TextView(ctx).apply {
+                text = label
+                setTextColor(Color.parseColor("#64748B"))
+                textSize = 11f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(dp(4), dp(8), 0, dp(4))
+            })
+        }
+
+        fun addItem(
+            title: String,
+            desc: String,
+            accentHex: String = "#2B3A55",
+            titleHex: String = "#E2E8F0",
+            bgHex: String = "#151D30",
+            onClick: () -> Unit
+        ) {
+            val card = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                isClickable = true
+                isFocusable = true
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor(accentHex))
+                }
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(8)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
                 }
             }
-            .setNegativeButton("Tutup", null)
-            .show()
+            card.addView(android.widget.TextView(ctx).apply {
+                text = title
+                setTextColor(Color.parseColor(titleHex))
+                textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            card.addView(android.widget.TextView(ctx).apply {
+                text = desc
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11.5f
+                setPadding(0, dp(2), 0, 0)
+            })
+            listWrap.addView(card)
+        }
+
+        fun showInfoDialog() {
+            val infoDlg = android.app.Dialog(ctx)
+            infoDlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            infoDlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            val box = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(dp(18), dp(18), dp(18), dp(16))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#0F172A"))
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), Color.parseColor("#2B3A55"))
+                }
+            }
+            box.addView(android.widget.TextView(ctx).apply {
+                text = "LiteVPN Mod"
+                setTextColor(Color.parseColor("#F1F5F9"))
+                textSize = 17f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            box.addView(android.widget.TextView(ctx).apply {
+                text = "Engine: DNSTT + Direct VLESS WS\nFitur: Custom Payload, Auto-Reconnect, UI Minimalis"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13f
+                setPadding(0, dp(10), 0, dp(16))
+                setLineSpacing(dp(3).toFloat(), 1.0f)
+            })
+            box.addView(android.widget.TextView(ctx).apply {
+                text = "Tutup"
+                gravity = android.view.Gravity.CENTER
+                setTextColor(Color.WHITE)
+                textSize = 13.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(0, dp(10), 0, dp(10))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#6366F1"))
+                    cornerRadius = dp(10).toFloat()
+                }
+                setOnClickListener { infoDlg.dismiss() }
+            })
+            infoDlg.setContentView(box)
+            infoDlg.show()
+            infoDlg.window?.setLayout(
+                (ctx.resources.displayMetrics.widthPixels * 0.86f).toInt(),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        addSection("UMUM")
+        addItem(
+            "Impor Link",
+            "VLESS, Xray, DNSTT, atau JSON ke form aktif",
+            accentHex = "#6366F1"
+        ) { showImportDialog() }
+        addItem(
+            "Simpan Profil Saat Ini",
+            "Simpan konfigurasi aktif ke penyimpanan lokal",
+            accentHex = "#10B981"
+        ) {
+            ProfileStore.save(ctx, currentProfile())
+            Toast.makeText(ctx, "Profil disimpan", Toast.LENGTH_SHORT).show()
+        }
+        addItem(
+            "Muat Profil Tersimpan",
+            "Pulihkan ke-11 kolom input teks dari profil tersimpan",
+            accentHex = "#0EA5E9"
+        ) {
+            val p = ProfileStore.load(ctx)
+            etDomain.setText(p.domain)
+            etPubkey.setText(p.pubkeyHex)
+            etManualResolver.setText(p.manualResolver)
+            etQtype.setText(p.qtype)
+            etUuid.setText(p.uuid)
+            etWsPath.setText(p.wsPath)
+            etWsHost.setText(p.wsHost)
+            etVlessAddress.setText(p.vlessAddress)
+            etVlessPort.setText(p.vlessPort.toString())
+            etSni.setText(p.sni)
+            etPayload.setText(p.payload)
+            Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
+        }
+
+        addSection("XRAY / VLESS")
+        addItem(
+            "Mode Direct VLESS",
+            "Pindah ke tab XRAY dan kosongkan domain/pubkey DNSTT"
+        ) {
+            switchTab("xray")
+            etDomain.setText("")
+            etPubkey.setText("")
+            etVlessAddress.requestFocus()
+            Toast.makeText(ctx, "Mode Direct aktif", Toast.LENGTH_SHORT).show()
+        }
+        addItem(
+            "Reset Field Payload",
+            "Kosongkan isi Custom Payload",
+            accentHex = "#7F1D1D",
+            titleHex = "#FCA5A5",
+            bgHex = "#1E141A"
+        ) {
+            etPayload.setText("")
+            Toast.makeText(ctx, "Payload direset", Toast.LENGTH_SHORT).show()
+        }
+        addItem(
+            "Bersihkan Input Xray / VLESS",
+            "Kosongkan host, UUID, WS, SNI, payload (port 443, path /ws)",
+            accentHex = "#7F1D1D",
+            titleHex = "#FCA5A5",
+            bgHex = "#1E141A"
+        ) {
+            etVlessAddress.setText("")
+            etVlessPort.setText("443")
+            etUuid.setText("")
+            etWsPath.setText("/ws")
+            etWsHost.setText("")
+            etSni.setText("")
+            etPayload.setText("")
+            Toast.makeText(ctx, "Input Xray / VLESS dibersihkan", Toast.LENGTH_SHORT).show()
+        }
+
+        addSection("DNSTT")
+        addItem(
+            "Bersihkan Input DNSTT",
+            "Kosongkan domain, pubkey, dan resolver manual",
+            accentHex = "#7F1D1D",
+            titleHex = "#FCA5A5",
+            bgHex = "#1E141A"
+        ) {
+            etDomain.setText("")
+            etPubkey.setText("")
+            etManualResolver.setText("")
+            Toast.makeText(ctx, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
+        }
+
+        addSection("LAINNYA")
+        addItem(
+            "Info Versi & Fitur",
+            "Detail engine dan fitur LiteVPN Mod"
+        ) { showInfoDialog() }
+
+        scroll.addView(listWrap)
+        root.addView(
+            scroll,
+            android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val maxScrollH = (ctx.resources.displayMetrics.heightPixels * 0.62f).toInt()
+        listWrap.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(
+                (ctx.resources.displayMetrics.widthPixels * 0.90f).toInt() - dp(36),
+                android.view.View.MeasureSpec.AT_MOST
+            ),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+        )
+        if (listWrap.measuredHeight > maxScrollH) {
+            scroll.layoutParams.height = maxScrollH
+        }
+
+        root.addView(android.widget.TextView(ctx).apply {
+            text = "Tutup"
+            gravity = android.view.Gravity.CENTER
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(11), 0, dp(11))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+            }
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.setLayout(
+            (ctx.resources.displayMetrics.widthPixels * 0.90f).toInt(),
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        )
     }
 
     private fun switchTab(tab: String) {

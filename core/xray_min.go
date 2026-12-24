@@ -46,6 +46,8 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 				}
 				return v.WSHost
 			}(),
+			"alpn":        []string{"http/1.1"},
+			"fingerprint": "chrome",
 		}
 	}
 
@@ -53,9 +55,7 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 		"path": v.WSPath,
 	}
 	if v.WSHost != "" {
-		wsSettings["headers"] = map[string]string{
-			"Host": v.WSHost,
-		}
+		wsSettings["host"] = v.WSHost
 	}
 
 	streamSettings := map[string]any{
