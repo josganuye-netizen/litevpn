@@ -499,7 +499,7 @@ class MainActivity : Activity() {
         val norm = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
         val idx = qtypePresets.indexOf(norm)
         ignoreQtypeSpinner = true
-        spQtype.setSelection(if (idx >= 0) idx else qtypePresets.indexOf("Custom"))
+        spQtype.setSelection(if (idx >= 0) idx else qtypePresets.indexOf("Custom").coerceAtLeast(0))
         etQtype.setText(norm)
     }
 
@@ -540,6 +540,9 @@ class MainActivity : Activity() {
                 } else {
                     applyProfileToUi(res.profile)
                     ProfileStore.save(this, res.profile)
+                    if (res.detectedFormat == "vless" || (res.profile.domain.isBlank() && res.profile.vlessAddress.isNotBlank())) {
+                        switchTab("xray")
+                    }
                     val msg = "Diimpor (${res.detectedFormat}): ${res.appliedFields.joinToString(", ")}"
                     LogStore.append(this, "IMPORT", msg)
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -619,33 +622,44 @@ class MainActivity : Activity() {
 
     private fun onStartClicked() {
         val p = currentProfile()
-        if (p.domain.isBlank() && p.vlessAddress.isBlank()) {
+        val isXrayTab = activeTab == "xray"
+        if (isXrayTab) {
+            if (p.vlessAddress.isBlank()) {
+                Toast.makeText(this, "Isi VLESS Address", Toast.LENGTH_SHORT).show()
+                return
+            }
+        } else if (p.domain.isBlank() && p.vlessAddress.isBlank()) {
             Toast.makeText(this, "Isi DNSTT Domain atau VLESS Address", Toast.LENGTH_SHORT).show()
             return
         }
-        val isDirectVless = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+        val isDirectVless = isXrayTab || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
         if (!isDirectVless) {
             if (!LinkImporter.isValidPubkey(p.pubkeyHex)) {
-            val msg = "Pubkey harus 64 karakter hex (bukan UUID)"
-            LogStore.append(this, "UI", msg)
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            refreshLog(forceScroll = true)
-            return
+                val msg = "Pubkey harus 64 karakter hex (bukan UUID)"
+                LogStore.append(this, "UI", msg)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshLog(forceScroll = true)
+                return
             }
-        }
-        if (!LinkImporter.isValidQtype(p.qtype)) {
-            val msg = "QType tidak valid: ${p.qtype} (contoh: TXT, NULL, CNAME, atau 1-65535)"
-            LogStore.append(this, "UI", msg)
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            refreshLog(forceScroll = true)
-            return
+            if (!LinkImporter.isValidQtype(p.qtype)) {
+                val msg = "QType tidak valid: ${p.qtype} (contoh: TXT, NULL, CNAME, atau 1-65535)"
+                LogStore.append(this, "UI", msg)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshLog(forceScroll = true)
+                return
+            }
         }
         if (p.uuid.isBlank()) {
             LogStore.append(this, "UI", "Peringatan: VLESS UUID kosong")
         }
 
         ProfileStore.save(this, p)
-        LogStore.append(this, "UI", "Tombol Start VPN ditekan (qtype=${p.normalizedQtype()})")
+        val startLog = if (isDirectVless) {
+            "Tombol Start VPN ditekan (mode=direct ${p.vlessAddress}:${p.vlessPort} tls=${p.tls})"
+        } else {
+            "Tombol Start VPN ditekan (mode=dnstt qtype=${p.normalizedQtype()})"
+        }
+        LogStore.append(this, "UI", startLog)
         val prep = VpnService.prepare(this)
         if (prep != null) {
             @Suppress("DEPRECATION")
@@ -856,21 +870,11 @@ class MainActivity : Activity() {
         }
         addItem(
             "Muat Profil Tersimpan",
-            "Pulihkan ke-11 kolom input teks dari profil tersimpan",
+            "Pulihkan seluruh setelan & kolom input dari profil tersimpan",
             accentHex = "#0EA5E9"
         ) {
             val p = ProfileStore.load(ctx)
-            etDomain.setText(p.domain)
-            etPubkey.setText(p.pubkeyHex)
-            etManualResolver.setText(p.manualResolver)
-            etQtype.setText(p.qtype)
-            etUuid.setText(p.uuid)
-            etWsPath.setText(p.wsPath)
-            etWsHost.setText(p.wsHost)
-            etVlessAddress.setText(p.vlessAddress)
-            etVlessPort.setText(p.vlessPort.toString())
-            etSni.setText(p.sni)
-            etPayload.setText(p.payload)
+            applyProfileToUi(p)
             Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
         }
 
@@ -897,7 +901,7 @@ class MainActivity : Activity() {
         }
         addItem(
             "Bersihkan Input Xray / VLESS",
-            "Kosongkan host, UUID, WS, SNI, payload (port 443, path /ws)",
+            "Kosongkan host, UUID, WS, SNI, payload, TLS (port 443, path /ws)",
             accentHex = "#7F1D1D",
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
@@ -909,13 +913,14 @@ class MainActivity : Activity() {
             etWsHost.setText("")
             etSni.setText("")
             etPayload.setText("")
+            cbTls.isChecked = false
             Toast.makeText(ctx, "Input Xray / VLESS dibersihkan", Toast.LENGTH_SHORT).show()
         }
 
         addSection("DNSTT")
         addItem(
             "Bersihkan Input DNSTT",
-            "Kosongkan domain, pubkey, dan resolver manual",
+            "Kosongkan domain, pubkey, resolver; reset mode & qtype",
             accentHex = "#7F1D1D",
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
@@ -923,6 +928,8 @@ class MainActivity : Activity() {
             etDomain.setText("")
             etPubkey.setText("")
             etManualResolver.setText("")
+            spResolverMode.setSelection(resolverModes.indexOf("auto").coerceAtLeast(0))
+            applyQtypeToUi("TXT")
             Toast.makeText(ctx, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
         }
 

@@ -102,6 +102,18 @@ func main() {
 	if cfg.SocksListen == "" {
 		cfg.SocksListen = "127.0.0.1:10808"
 	}
+	cfg.DNS.Domain = strings.TrimSpace(cfg.DNS.Domain)
+	cfg.DNS.PubkeyHex = strings.TrimSpace(cfg.DNS.PubkeyHex)
+	cfg.DNS.Resolver = strings.TrimSpace(cfg.DNS.Resolver)
+	cfg.DNS.QType = strings.TrimSpace(cfg.DNS.QType)
+	cfg.VLESS.Address = strings.Trim(strings.TrimSpace(cfg.VLESS.Address), "[]")
+	cfg.VLESS.UUID = strings.TrimSpace(cfg.VLESS.UUID)
+	cfg.VLESS.WSPath = strings.TrimSpace(cfg.VLESS.WSPath)
+	cfg.VLESS.WSHost = strings.TrimSpace(cfg.VLESS.WSHost)
+	cfg.VLESS.SNI = strings.TrimSpace(cfg.VLESS.SNI)
+	if cfg.VLESS.Port < 1 || cfg.VLESS.Port > 65535 {
+		cfg.VLESS.Port = 443
+	}
 
 	p := pickPreset(cfg.Profile)
 	runtime.GOMAXPROCS(p.MaxProcs)
@@ -153,7 +165,7 @@ func main() {
 		go runWithReconnect("dnstt", func() error {
 			return startDNSTTBridge(ctx, ln, cfg.DNS, p)
 		})
-	} else if cfg.VLESS.Payload != "" {
+	} else if strings.TrimSpace(cfg.VLESS.Payload) != "" {
 		xrayTLS = false
 		go runWithReconnect("payload-proxy", func() error {
 			return startPayloadProxy(ctx, ln, cfg.VLESS)

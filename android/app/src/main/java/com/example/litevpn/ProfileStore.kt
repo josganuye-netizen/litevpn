@@ -32,11 +32,19 @@ data class TunnelProfile(
             .put("test_handshake_only", false)
 
         val isDirect = domain.isBlank() && vlessAddress.isNotBlank()
+        val safePort = if (vlessPort in 1..65535) vlessPort else 443
+        val safePath = wsPath.trim().let {
+            when {
+                it.isEmpty() -> "/"
+                it.startsWith("/") -> it
+                else -> "/$it"
+            }
+        }
         val vless = JSONObject()
             .put("address", if (isDirect) vlessAddress.trim() else "127.0.0.1")
-            .put("port", if (isDirect) vlessPort else 443)
+            .put("port", if (isDirect) safePort else 443)
             .put("uuid", uuid.trim())
-            .put("ws_path", if (wsPath.isBlank()) "/" else wsPath.trim())
+            .put("ws_path", safePath)
             .put("ws_host", wsHost.trim())
             .put("sni", sni.trim())
             .put("tls", tls)
@@ -68,7 +76,7 @@ object ProfileStore {
             wsHost = sp.getString("ws_host", "") ?: "",
             tls = sp.getBoolean("tls", false),
             vlessAddress = sp.getString("vless_address", "") ?: "",
-            vlessPort = sp.getInt("vless_port", 443),
+            vlessPort = sp.getInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,
             sni = sp.getString("sni", "") ?: "",
             payload = sp.getString("payload", "") ?: ""
         )

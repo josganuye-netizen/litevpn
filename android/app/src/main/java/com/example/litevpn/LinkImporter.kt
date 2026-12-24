@@ -123,21 +123,39 @@ object LinkImporter {
             val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
             if (userInfo.isNotBlank()) applyField("uuid", userInfo, state)
 
-            val path = uri.getQueryParameter("path")
-            if (!path.isNullOrBlank()) applyField("path", path, state)
+            val hostAddr = uri.host?.trim()?.trim('[', ']').orEmpty()
+            if (hostAddr.isNotBlank()) applyField("vless_address", hostAddr, state)
 
-            val wsHost = uri.getQueryParameter("host")
-            val sni = uri.getQueryParameter("sni")
-            when {
-                !wsHost.isNullOrBlank() -> applyField("ws_host", wsHost, state)
-                !sni.isNullOrBlank() -> applyField("ws_host", sni, state)
-                !uri.host.isNullOrBlank() && state.p.wsHost.isBlank() -> applyField("ws_host", uri.host!!, state)
+            val portVal = if (uri.port in 1..65535) uri.port else 443
+            applyField("vless_port", portVal.toString(), state)
+
+            val path = uri.getQueryParameter("path")?.trim().orEmpty()
+            if (path.isNotBlank()) {
+                applyField("path", path, state)
+            } else {
+                state.p = state.p.copy(wsPath = "/")
             }
 
-            val sec = uri.getQueryParameter("security")
-            if (!sec.isNullOrBlank()) applyField("security", sec, state)
+            val wsHost = uri.getQueryParameter("host")?.trim().orEmpty()
+            if (wsHost.isNotBlank()) {
+                applyField("ws_host", wsHost, state)
+            } else if (hostAddr.isNotBlank()) {
+                applyField("ws_host", hostAddr, state)
+            }
 
+            val sni = (uri.getQueryParameter("sni") ?: uri.getQueryParameter("servername"))?.trim().orEmpty()
+            if (sni.isNotBlank()) {
+                applyField("sni", sni, state)
+            } else {
+                state.p = state.p.copy(sni = "")
+            }
+
+            val sec = uri.getQueryParameter("security")?.trim()?.ifEmpty { null } ?: "none"
+            applyField("security", sec, state)
+
+            val handled = setOf("path", "host", "sni", "servername", "security")
             uri.queryParameterNames.forEach { k ->
+                if (k.lowercase(Locale.ROOT) in handled) return@forEach
                 val v = uri.getQueryParameter(k) ?: return@forEach
                 applyField(k, v, state)
             }
@@ -252,11 +270,34 @@ object LinkImporter {
                 state.p = state.p.copy(wsPath = p)
                 state.applied.add("ws_path")
             }
-            "wshost", "host", "sni", "servername" -> {
+            "vlessaddress" -> {
+                if (!valTrim.contains(" ")) {
+                    state.p = state.p.copy(vlessAddress = valTrim.trim('[', ']'))
+                    state.applied.add("vless_address")
+                }
+            }
+            "vlessport" -> {
+                val port = valTrim.toIntOrNull()
+                if (port != null && port in 1..65535) {
+                    state.p = state.p.copy(vlessPort = port)
+                    state.applied.add("vless_port")
+                }
+            }
+            "wshost", "host" -> {
                 if (!valTrim.contains(" ")) {
                     state.p = state.p.copy(wsHost = valTrim)
                     state.applied.add("ws_host")
                 }
+            }
+            "sni", "servername" -> {
+                if (!valTrim.contains(" ")) {
+                    state.p = state.p.copy(sni = valTrim)
+                    state.applied.add("sni")
+                }
+            }
+            "payload" -> {
+                state.p = state.p.copy(payload = rawVal)
+                state.applied.add("payload")
             }
             "tls", "ssl", "wss" -> {
                 when (valTrim.lowercase(Locale.ROOT)) {

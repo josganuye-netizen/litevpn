@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 
 	_ "github.com/xtls/xray-core/app/dispatcher"
 	_ "github.com/xtls/xray-core/app/log"
@@ -35,27 +36,50 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 		return nil, fmt.Errorf("bridge port: %w", err)
 	}
 
+	addr := strings.TrimSpace(v.Address)
+	wsHost := strings.TrimSpace(v.WSHost)
+	wsPath := strings.TrimSpace(v.WSPath)
+	if wsPath == "" {
+		wsPath = "/"
+	} else if !strings.HasPrefix(wsPath, "/") {
+		wsPath = "/" + wsPath
+	}
+	sni := strings.TrimSpace(v.SNI)
+	targetHost := strings.TrimSpace(bridgeHost)
+
 	security := "none"
 	var tlsSettings map[string]any
 	if v.TLS {
 		security = "tls"
+		serverName := sni
+		if serverName == "" {
+			if wsHost != "" {
+				serverName = wsHost
+			} else if addr != "" {
+				serverName = addr
+			} else {
+				serverName = targetHost
+			}
+		}
 		tlsSettings = map[string]any{
-			"serverName": func() string {
-				if v.SNI != "" {
-					return v.SNI
-				}
-				return v.WSHost
-			}(),
+			"serverName":  serverName,
 			"alpn":        []string{"http/1.1"},
 			"fingerprint": "chrome",
+		}
+		verifyHost := strings.Trim(addr, "[]")
+		if verifyHost == "" || net.ParseIP(verifyHost) != nil {
+			verifyHost = strings.Trim(wsHost, "[]")
+		}
+		if verifyHost != "" && net.ParseIP(verifyHost) == nil && !strings.EqualFold(verifyHost, serverName) {
+			tlsSettings["verifyPeerCertByName"] = verifyHost
 		}
 	}
 
 	wsSettings := map[string]any{
-		"path": v.WSPath,
+		"path": wsPath,
 	}
-	if v.WSHost != "" {
-		wsSettings["host"] = v.WSHost
+	if wsHost != "" {
+		wsSettings["host"] = wsHost
 	}
 
 	streamSettings := map[string]any{
@@ -88,11 +112,11 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 				"settings": map[string]any{
 					"vnext": []map[string]any{
 						{
-							"address": bridgeHost,
+							"address": targetHost,
 							"port":    bridgePort,
 							"users": []map[string]any{
 								{
-									"id":         v.UUID,
+									"id":         strings.TrimSpace(v.UUID),
 									"encryption": "none",
 								},
 							},

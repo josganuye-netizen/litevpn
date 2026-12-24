@@ -90,10 +90,10 @@ class LiteVpnService : VpnService() {
                     wsPath = intent.getStringExtra(EXTRA_WS_PATH) ?: "/ws",
                     wsHost = intent.getStringExtra(EXTRA_WS_HOST) ?: "",
                     tls = intent.getBooleanExtra(EXTRA_TLS, false),
-            vlessAddress = intent.getStringExtra(EXTRA_VLESS_ADDRESS) ?: "",
-            vlessPort = intent.getIntExtra(EXTRA_VLESS_PORT, 443),
-            sni = intent.getStringExtra(EXTRA_SNI) ?: "",
-            payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: ""
+                    vlessAddress = intent.getStringExtra(EXTRA_VLESS_ADDRESS) ?: "",
+                    vlessPort = intent.getIntExtra(EXTRA_VLESS_PORT, 443).takeIf { it in 1..65535 } ?: 443,
+                    sni = intent.getStringExtra(EXTRA_SNI) ?: "",
+                    payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: ""
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)
@@ -101,12 +101,22 @@ class LiteVpnService : VpnService() {
                 activeProfile = profile
                 startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
                 publishStatus("Menghubungkan...", true)
-                LogStore.append(
-                    this, "SVC",
-                    "START domain=${profile.domain} pub=${LogStore.mask(profile.pubkeyHex)} " +
-                        "qtype=${profile.normalizedQtype()} mode=${profile.resolverMode} " +
-                        "preset=${profile.preset} uuid=${LogStore.mask(profile.uuid)} tls=${profile.tls}"
-                )
+                if (profile.domain.isBlank() && profile.vlessAddress.isNotBlank()) {
+                    LogStore.append(
+                        this, "SVC",
+                        "START mode=direct addr=${profile.vlessAddress}:${profile.vlessPort} " +
+                            "host=${profile.wsHost} path=${profile.wsPath} sni=${profile.sni} " +
+                            "tls=${profile.tls} payload=${profile.payload.isNotBlank()} " +
+                            "preset=${profile.preset} uuid=${LogStore.mask(profile.uuid)}"
+                    )
+                } else {
+                    LogStore.append(
+                        this, "SVC",
+                        "START domain=${profile.domain} pub=${LogStore.mask(profile.pubkeyHex)} " +
+                            "qtype=${profile.normalizedQtype()} mode=${profile.resolverMode} " +
+                            "preset=${profile.preset} uuid=${LogStore.mask(profile.uuid)} tls=${profile.tls}"
+                    )
+                }
                 worker.execute {
                     try {
                         startVpn(profile, mySeq)
