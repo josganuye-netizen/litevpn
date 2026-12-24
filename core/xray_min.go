@@ -94,6 +94,7 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 	xrayJSON := map[string]any{
 		"log": map[string]any{
 			"loglevel": "warning",
+			"access":   "none",
 		},
 		"inbounds": []map[string]any{
 			{

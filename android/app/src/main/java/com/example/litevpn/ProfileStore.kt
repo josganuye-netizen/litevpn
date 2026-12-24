@@ -18,7 +18,8 @@ data class TunnelProfile(
     val vlessAddress: String = "",
     val vlessPort: Int = 443,
     val sni: String = "",
-    val payload: String = ""
+    val payload: String = "",
+    val proxyHost: String = ""
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -49,6 +50,7 @@ data class TunnelProfile(
             .put("sni", sni.trim())
             .put("tls", tls)
             .put("payload", payload)
+            .put("proxy_host", proxyHost.trim())
 
         return JSONObject()
             .put("socks_listen", "127.0.0.1:10808")
@@ -78,7 +80,8 @@ object ProfileStore {
             vlessAddress = sp.getString("vless_address", "") ?: "",
             vlessPort = sp.getInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,
             sni = sp.getString("sni", "") ?: "",
-            payload = sp.getString("payload", "") ?: ""
+            payload = sp.getString("payload", "") ?: "",
+            proxyHost = sp.getString("proxy_host", "") ?: ""
         )
     }
 
@@ -98,6 +101,7 @@ object ProfileStore {
             .putInt("vless_port", if (p.vlessPort in 1..65535) p.vlessPort else 443)
             .putString("sni", p.sni.trim())
             .putString("payload", p.payload)
+            .putString("proxy_host", p.proxyHost.trim())
             .apply()
     }
 }

@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private lateinit var etVlessPort: EditText
     private lateinit var etSni: EditText
     private lateinit var etPayload: EditText
+    private lateinit var etProxyHost: EditText
     private var activeTab = "dnstt"
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
@@ -118,6 +119,7 @@ class MainActivity : Activity() {
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, 0, 0, (8 * d).toInt())
+            setOnClickListener { triggerManualPing() }
         }
 
         val topButtons = LinearLayout(this).apply {
@@ -191,6 +193,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
         }
+        etProxyHost = input("Proxy Host (opsional, mis. host atau host:port)", saved.proxyHost)
         val vlessSectionHeader = android.widget.TextView(this).apply {
             text = "DIRECT VLESS WS & CUSTOM PAYLOAD"
             tag = "section"
@@ -238,7 +241,7 @@ class MainActivity : Activity() {
             val end = etPayload.selectionEnd.coerceAtLeast(0)
             etPayload.text.replace(minOf(start, end), maxOf(start, end), t)
         }
-        listOf("[host]", "[sni]", "[path]", "[ua]", "[protocol]", "[crlf]", "[split]", "[delay_split]", "[ws_key]")
+        listOf("[host]", "[host_port]", "[proxy_host]", "[proxy_port]", "[proxy]", "[port]", "[sni]", "[path]", "[ua]", "[protocol]", "[netData]", "[raw]", "[crlf]", "[lfcr]", "[split]", "[delay_split]", "[instant_split]", "[ws_key]")
             .forEach { t -> addChip(t) { insertTag(t) } }
         addChip("Template WS") {
             etPayload.setText("GET [path] [protocol][crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
@@ -328,6 +331,7 @@ class MainActivity : Activity() {
             label("VLESS Address (Direct / Bug Host / IP)"), etVlessAddress,
             label("VLESS Port (Direct)"), etVlessPort,
             label("SNI (TLS / ServerName)"), etSni,
+            label("Proxy Host (opsional, host atau host:port)"), etProxyHost,
             label("Custom Payload (Tag Cepat & Multi-Segmen)"), payloadChipScroll, etPayload,
             label("Log Live (otomatis refresh saat layar terbuka)"),
             logHeader
@@ -446,7 +450,10 @@ class MainActivity : Activity() {
         // Baris 6: Toggle TLS
         takeView(findTlsRow())?.let { xrayContainer.addView(it) }
 
-        // Baris 7: Custom Payload + chip tag
+        // Baris 7: Proxy Host untuk payload (opsional)
+        addPair(findXrayText("Proxy Host"), etProxyHost)
+
+        // Baris 8: Custom Payload + chip tag
         takeView(findXrayText("Custom Payload"))?.let { xrayContainer.addView(it) }
         takeView(payloadChipScroll)?.let { xrayContainer.addView(it) }
         takeView(etPayload)?.let { xrayContainer.addView(it) }
@@ -518,6 +525,7 @@ class MainActivity : Activity() {
         etVlessPort.setText(p.vlessPort.toString())
         etSni.setText(p.sni)
         etPayload.setText(p.payload)
+        etProxyHost.setText(p.proxyHost)
     }
 
     private fun showImportDialog() {
@@ -617,7 +625,8 @@ class MainActivity : Activity() {
         vlessAddress = etVlessAddress.text.toString().trim(),
         vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
         sni = etSni.text.toString().trim(),
-        payload = etPayload.text.toString()
+        payload = etPayload.text.toString(),
+        proxyHost = etProxyHost.text.toString().trim()
     )
 
     private fun onStartClicked() {
@@ -707,7 +716,24 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_VLESS_PORT, p.vlessPort)
             .putExtra(LiteVpnService.EXTRA_SNI, p.sni)
             .putExtra(LiteVpnService.EXTRA_PAYLOAD, p.payload)
+            .putExtra(LiteVpnService.EXTRA_PROXY_HOST, p.proxyHost)
         startForegroundService(i)
+    }
+
+    private fun triggerManualPing() {
+        val statusRaw = try { File(filesDir, "vpn_status.txt").readText() } catch (_: Throwable) { "" }
+        if (!statusRaw.startsWith("1|")) {
+            Toast.makeText(this, "VPN belum aktif", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startService(Intent(this, LiteVpnService::class.java).setAction(LiteVpnService.ACTION_PING))
+            Toast.makeText(this, "Mengecek ping tunnel...", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            LogStore.append(this, "UI", "Ping err: ${t.message}")
+            Toast.makeText(this, "Gagal ping: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+        refreshLog(forceScroll = true)
     }
 
     private fun showSettingsDialog() {
@@ -855,6 +881,11 @@ class MainActivity : Activity() {
         }
 
         addSection("UMUM")
+        addItem(
+            "Cek Ping Tunnel",
+            "Uji HTTP 204 lewat SOCKS5 dan tampilkan latensi (ms)",
+            accentHex = "#06B6D4"
+        ) { triggerManualPing() }
         addItem(
             "Impor Link",
             "VLESS, Xray, DNSTT, atau JSON ke form aktif",
@@ -1093,7 +1124,13 @@ class MainActivity : Activity() {
                             }
                         }
                         t.startsWith("Status:") -> {
-                            v.setTextColor(if ("Terhubung" in t || "Aktif" in t) Color.parseColor("#34D399") else Color.parseColor("#FBBF24"))
+                            v.setTextColor(
+                                when {
+                                    "Gagal" in t || "ERR" in t || "Crash" in t || "dicabut" in t || "Timeout" in t -> Color.parseColor("#F87171")
+                                    "Terhubung" in t || "Aktif" in t -> Color.parseColor("#34D399")
+                                    else -> Color.parseColor("#FBBF24")
+                                }
+                            )
                         }
                         t == "LiteVPN" -> {
                             v.setTextColor(accentText)

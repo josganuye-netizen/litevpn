@@ -32,14 +32,15 @@ type DNSConfig struct {
 }
 
 type VlessCfg struct {
-	Address string `json:"address"`
-	Port    int    `json:"port"`
-	UUID    string `json:"uuid"`
-	WSPath  string `json:"ws_path"`
-	WSHost  string `json:"ws_host"`
-	SNI     string `json:"sni"`
-	TLS     bool   `json:"tls"`
-	Payload string `json:"payload"`
+	Address   string `json:"address"`
+	Port      int    `json:"port"`
+	UUID      string `json:"uuid"`
+	WSPath    string `json:"ws_path"`
+	WSHost    string `json:"ws_host"`
+	SNI       string `json:"sni"`
+	TLS       bool   `json:"tls"`
+	Payload   string `json:"payload"`
+	ProxyHost string `json:"proxy_host"`
 }
 
 type Preset struct {
@@ -111,6 +112,7 @@ func main() {
 	cfg.VLESS.WSPath = strings.TrimSpace(cfg.VLESS.WSPath)
 	cfg.VLESS.WSHost = strings.TrimSpace(cfg.VLESS.WSHost)
 	cfg.VLESS.SNI = strings.TrimSpace(cfg.VLESS.SNI)
+	cfg.VLESS.ProxyHost = strings.TrimSpace(cfg.VLESS.ProxyHost)
 	if cfg.VLESS.Port < 1 || cfg.VLESS.Port > 65535 {
 		cfg.VLESS.Port = 443
 	}
@@ -171,8 +173,7 @@ func main() {
 			return startPayloadProxy(ctx, ln, cfg.VLESS)
 		})
 	} else {
-		bridgeHost = cfg.VLESS.Address
-		bridgePortStr = fmt.Sprintf("%d", cfg.VLESS.Port)
+		bridgeHost, bridgePortStr = resolveDialHostPort(cfg.VLESS)
 	}
 
 	if cfg.DNS.TestHandshakeOnly {

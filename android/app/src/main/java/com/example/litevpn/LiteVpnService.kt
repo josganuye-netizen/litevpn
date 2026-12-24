@@ -50,6 +50,7 @@ class LiteVpnService : VpnService() {
         const val EXTRA_VLESS_PORT = "vless_port"
         const val EXTRA_SNI = "sni"
         const val EXTRA_PAYLOAD = "payload"
+        const val EXTRA_PROXY_HOST = "proxy_host"
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_RUNNING = "running"
 
@@ -114,7 +115,8 @@ class LiteVpnService : VpnService() {
                     vlessAddress = intent.getStringExtra(EXTRA_VLESS_ADDRESS) ?: "",
                     vlessPort = intent.getIntExtra(EXTRA_VLESS_PORT, 443).takeIf { it in 1..65535 } ?: 443,
                     sni = intent.getStringExtra(EXTRA_SNI) ?: "",
-                    payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: ""
+                    payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: "",
+                    proxyHost = intent.getStringExtra(EXTRA_PROXY_HOST) ?: ""
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)
@@ -126,7 +128,7 @@ class LiteVpnService : VpnService() {
                     LogStore.append(
                         this, "SVC",
                         "START mode=direct addr=${profile.vlessAddress}:${profile.vlessPort} " +
-                            "host=${profile.wsHost} path=${profile.wsPath} sni=${profile.sni} " +
+                            "host=${profile.wsHost} path=${profile.wsPath} sni=${profile.sni} proxy=${profile.proxyHost} " +
                             "tls=${profile.tls} payload=${profile.payload.isNotBlank()} " +
                             "preset=${profile.preset} uuid=${LogStore.mask(profile.uuid)}"
                     )
