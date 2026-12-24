@@ -13,21 +13,23 @@ import (
 var configuredQType atomic.Uint32
 
 var qtypeByName = map[string]uint16{
-	"A":     1,
-	"NS":    2,
-	"CNAME": 5,
-	"SOA":   6,
-	"NULL":  10,
-	"PTR":   12,
-	"MX":    15,
-	"TXT":   16,
-	"AAAA":  28,
-	"SRV":   33,
-	"SSHFP": 44,
-	"SVCB":  64,
-	"HTTPS": 65,
-	"ANY":   255,
-	"CAA":   257,
+	"A":          1,
+	"NS":         2,
+	"CNAME":      5,
+	"SOA":        6,
+	"NULL":       10,
+	"PTR":        12,
+	"MX":         15,
+	"TXT":        16,
+	"AAAA":       28,
+	"SRV":        33,
+	"SSHFP":      44,
+	"TLSA":       52,
+	"OPENPGPKEY": 61,
+	"SVCB":       64,
+	"HTTPS":      65,
+	"ANY":        255,
+	"CAA":        257,
 }
 
 func ParseQType(spec string) (uint16, string, error) {
@@ -36,6 +38,9 @@ func ParseQType(spec string) (uint16, string, error) {
 		return dns.RRTypeTXT, "TXT", nil
 	}
 	if code, ok := qtypeByName[s]; ok {
+		return code, s, nil
+	}
+	if code, ok := RecordTypes[s]; ok {
 		return code, s, nil
 	}
 	numStr := strings.TrimPrefix(s, "TYPE")
