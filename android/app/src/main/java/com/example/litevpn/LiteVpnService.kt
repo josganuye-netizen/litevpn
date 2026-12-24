@@ -15,7 +15,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import hev.htproxy.TProxyService
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,6 +35,7 @@ class LiteVpnService : VpnService() {
         const val ACTION_START = "com.example.litevpn.START"
         const val ACTION_STOP = "com.example.litevpn.STOP"
         const val ACTION_STATUS = "com.example.litevpn.STATUS"
+        const val ACTION_PING = "com.example.litevpn.PING"
         const val EXTRA_DOMAIN = "domain"
         const val EXTRA_PUBKEY = "pubkey_hex"
         const val EXTRA_RESOLVER_MODE = "resolver_mode"
@@ -61,6 +68,10 @@ class LiteVpnService : VpnService() {
     @Volatile private var tunPfd: ParcelFileDescriptor? = null
     @Volatile private var tproxyStarted = false
     @Volatile private var activeProfile: TunnelProfile? = null
+    @Volatile private var activeLabel: String = ""
+    @Volatile private var activeIsDirect: Boolean = false
+    private val pingInFlight = AtomicBoolean(false)
+    private val pingGen = AtomicLong(0L)
     @Volatile private var lastNetworkHandle: Long = -1L
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -76,6 +87,16 @@ class LiteVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 handleStopRequest("Terputus")
+                return START_NOT_STICKY
+            }
+            ACTION_PING -> {
+                if (running.get() && !stopRequested.get()) {
+                    val seq = sessionSeq.get()
+                    val label = activeLabel.ifEmpty { "tunnel" }
+                    val isDirect = activeIsDirect
+                    LogStore.append(this, "PING", "Manual ping diminta...")
+                    startPingThread(seq, label, isDirect, manual = true, periodic = false)
+                }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -241,11 +262,19 @@ class LiteVpnService : VpnService() {
             return
         }
 
+        val label = if (isDirectVless) {
+            directLabel(profile)
+        } else {
+            dnsttLabel(res?.address, profile, dnsWarn)
+        }
+        activeLabel = label
+        activeIsDirect = isDirectVless
         registerNetworkWatcher(seq)
-        val msg = if (isDirectVless) "Aktif | direct | ${profile.vlessAddress}:${profile.vlessPort}" else "Aktif | ${res?.address} | ${profile.normalizedQtype()} | ${profile.preset}$dnsWarn"
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
-        publishStatus(msg, true)
-        LogStore.append(this, "SVC", msg)
+        val checkMsg = "Memeriksa koneksi... | $label"
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(checkMsg))
+        publishStatus(checkMsg, true)
+        LogStore.append(this, "SVC", "Tunnel siap (cek ping) | $label")
+        startPingThread(seq, label, isDirectVless, manual = false, periodic = isDirectVless)
     }
 
     private fun startCore(profile: TunnelProfile, resolverAddr: String, seq: Long): Pair<Boolean, String> {
@@ -352,14 +381,21 @@ class LiteVpnService : VpnService() {
                     Thread.sleep(500)
                     if (!canContinue(seq)) return@execute
                     killCore()
-                    val res = ResolverManager.resolve(
-                        this@LiteVpnService,
-                        p.resolverMode,
-                        p.manualResolver,
-                        p.domain,
-                        network
-                    )
-                    LogStore.append(this@LiteVpnService, "NET", "Reconnect resolver=${res?.address} (${res?.source})")
+                    val isDirect = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+                    val res = if (isDirect) {
+                        LogStore.append(this@LiteVpnService, "NET", "Reconnect direct ${p.vlessAddress}:${p.vlessPort}")
+                        null
+                    } else {
+                        val r = ResolverManager.resolve(
+                            this@LiteVpnService,
+                            p.resolverMode,
+                            p.manualResolver,
+                            p.domain,
+                            network
+                        )
+                        LogStore.append(this@LiteVpnService, "NET", "Reconnect resolver=${r.address} (${r.source})")
+                        r
+                    }
                     val (ok, err) = startCore(p, res?.address ?: "", seq)
                     if (!canContinue(seq)) {
                         killCore()
@@ -367,9 +403,13 @@ class LiteVpnService : VpnService() {
                     }
                     if (ok) {
                         val warn = if (res?.privateDnsActive == true) " (Private DNS aktif)" else ""
-                        val msg = "Aktif (reconnect) | ${res?.address} | ${p.normalizedQtype()} | ${p.preset}$warn"
+                        val label = if (isDirect) directLabel(p) else dnsttLabel(res?.address, p, warn)
+                        activeLabel = label
+                        activeIsDirect = isDirect
+                        val msg = "Memeriksa koneksi... (reconnect) | $label"
                         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
                         publishStatus(msg, true)
+                        startPingThread(seq, label, isDirect, manual = false, periodic = isDirect)
                     } else {
                         handleStopRequest("Reconnect gagal: ${err.ifEmpty { res?.address ?: "" }}")
                     }
@@ -390,6 +430,182 @@ class LiteVpnService : VpnService() {
         try {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb)
         } catch (_: Throwable) {
+        }
+    }
+
+    private data class PingResult(val ok: Boolean, val ms: Long, val code: Int, val detail: String)
+
+    private fun directLabel(p: TunnelProfile): String {
+        val tag = when {
+            p.payload.isNotBlank() -> "payload"
+            p.tls -> "tls"
+            else -> "ws"
+        }
+        return "direct | ${p.vlessAddress}:${p.vlessPort} | $tag"
+    }
+
+    private fun dnsttLabel(addr: String?, p: TunnelProfile, warn: String): String {
+        return "${addr ?: "-"} | ${p.normalizedQtype()} | ${p.preset}$warn"
+    }
+
+    private fun sleepCancelable(totalMs: Long, seq: Long, myGen: Long): Boolean {
+        var left = totalMs
+        while (left > 0) {
+            if (!canContinue(seq) || pingGen.get() != myGen) return false
+            val step = if (left > 500L) 500L else left
+            try {
+                Thread.sleep(step)
+            } catch (_: InterruptedException) {
+                return false
+            }
+            left -= step
+        }
+        return canContinue(seq) && pingGen.get() == myGen
+    }
+
+    private fun updateRunningStatus(seq: Long, msg: String) {
+        if (!canContinue(seq)) return
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
+        publishStatus(msg, true)
+    }
+
+    private fun startPingThread(seq: Long, label: String, isDirect: Boolean, manual: Boolean, periodic: Boolean) {
+        val myGen = if (manual) pingGen.get() else pingGen.incrementAndGet()
+        val timeoutMs = if (isDirect) 5000 else 10000
+        val t = Thread({
+            if (!pingInFlight.compareAndSet(false, true)) {
+                if (manual) {
+                    LogStore.append(this, "PING", "Ping lain masih berjalan")
+                }
+                return@Thread
+            }
+            var lastOk: Boolean? = null
+            var lastLogAt = 0L
+            try {
+                if (!canContinue(seq)) return@Thread
+                var res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                if (!res.ok && !manual && canContinue(seq) && pingGen.get() == myGen) {
+                    try { Thread.sleep(800L) } catch (_: InterruptedException) { return@Thread }
+                    if (canContinue(seq) && pingGen.get() == myGen) {
+                        res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                    }
+                }
+                if (!canContinue(seq)) return@Thread
+                if (res.ok) {
+                    LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
+                    updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
+                } else {
+                    LogStore.append(this, "PING", "GAGAL (${res.detail})")
+                    updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
+                }
+                lastOk = res.ok
+                lastLogAt = System.currentTimeMillis()
+            } finally {
+                pingInFlight.set(false)
+            }
+
+            if (!periodic) return@Thread
+            while (sleepCancelable(20_000L, seq, myGen)) {
+                if (!pingInFlight.compareAndSet(false, true)) continue
+                try {
+                    val res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                    if (!canContinue(seq) || pingGen.get() != myGen) return@Thread
+                    val now = System.currentTimeMillis()
+                    if (res.ok) {
+                        updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
+                        if (lastOk != true || now - lastLogAt >= 60_000L) {
+                            LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
+                            lastLogAt = now
+                        }
+                    } else {
+                        updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
+                        if (lastOk != false || now - lastLogAt >= 60_000L) {
+                            LogStore.append(this, "PING", "GAGAL (${res.detail})")
+                            lastLogAt = now
+                        }
+                    }
+                    lastOk = res.ok
+                } finally {
+                    pingInFlight.set(false)
+                }
+            }
+        }, if (manual) "litevpn-ping-manual" else "litevpn-ping")
+        t.isDaemon = true
+        t.start()
+    }
+
+    private fun probeSocks5HttpPing(host: String, path: String, timeoutMs: Int): PingResult {
+        val t0 = System.nanoTime()
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", 10808), 2000)
+                s.soTimeout = timeoutMs
+                val out = s.getOutputStream()
+                val inp = DataInputStream(BufferedInputStream(s.getInputStream()))
+
+                out.write(byteArrayOf(0x05, 0x01, 0x00))
+                out.flush()
+                val auth = ByteArray(2)
+                inp.readFully(auth)
+                if ((auth[0].toInt() and 0xFF) != 0x05 || (auth[1].toInt() and 0xFF) != 0x00) {
+                    return PingResult(false, -1, 0, "SOCKS auth gagal")
+                }
+
+                val hostBytes = host.toByteArray(Charsets.US_ASCII)
+                val req = ByteArray(4 + 1 + hostBytes.size + 2)
+                req[0] = 0x05
+                req[1] = 0x01
+                req[2] = 0x00
+                req[3] = 0x03
+                req[4] = hostBytes.size.toByte()
+                System.arraycopy(hostBytes, 0, req, 5, hostBytes.size)
+                req[5 + hostBytes.size] = 0x00
+                req[6 + hostBytes.size] = 0x50
+                out.write(req)
+                out.flush()
+
+                val hdr = ByteArray(4)
+                inp.readFully(hdr)
+                val rep = hdr[1].toInt() and 0xFF
+                if (rep != 0x00) {
+                    return PingResult(false, -1, 0, "SOCKS rep=0x${rep.toString(16)}")
+                }
+                val skipLen = when (hdr[3].toInt() and 0xFF) {
+                    0x01 -> 6
+                    0x04 -> 18
+                    0x03 -> inp.readUnsignedByte() + 2
+                    else -> return PingResult(false, -1, 0, "SOCKS atyp invalid")
+                }
+                inp.readFully(ByteArray(skipLen))
+
+                val httpReq = "GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\nUser-Agent: LiteVPN-Ping\r\n\r\n"
+                out.write(httpReq.toByteArray(Charsets.US_ASCII))
+                out.flush()
+
+                val sb = StringBuilder()
+                while (sb.length < 256) {
+                    val b = inp.read()
+                    if (b == -1 || b == '\n'.code) break
+                    if (b != '\r'.code) sb.append(b.toChar())
+                }
+                val statusLine = sb.toString().trim()
+                if (statusLine.isEmpty()) {
+                    return PingResult(false, -1, 0, "EOF kosong")
+                }
+                val code = statusLine.split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: 0
+                val ms = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                if (code == 204 || code == 200) {
+                    PingResult(true, ms, code, "HTTP $code")
+                } else {
+                    PingResult(false, ms, code, statusLine.take(32))
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            PingResult(false, -1, 0, "timeout")
+        } catch (_: EOFException) {
+            PingResult(false, -1, 0, "EOF")
+        } catch (t: Throwable) {
+            PingResult(false, -1, 0, "${t.javaClass.simpleName}: ${t.message ?: ""}".take(42))
         }
     }
 
