@@ -79,7 +79,7 @@ class LiteVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CH_ID, "LiteVPN", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CH_ID, "JOOS LITE VPN", NotificationManager.IMPORTANCE_LOW)
         )
         LogStore.append(this, "SVC", "Service dibuat (:vpn pid=${android.os.Process.myPid()})")
     }
@@ -196,7 +196,7 @@ class LiteVpnService : VpnService() {
             }
         }
         val builder = Builder()
-            .setSession("LiteVPN")
+            .setSession("JOOS LITE VPN")
             .setMtu(1380)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
@@ -580,7 +580,7 @@ class LiteVpnService : VpnService() {
                 }
                 inp.readFully(ByteArray(skipLen))
 
-                val httpReq = "GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\nUser-Agent: LiteVPN-Ping\r\n\r\n"
+                val httpReq = "GET $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\nUser-Agent: JOOS-LITE-VPN-Ping\r\n\r\n"
                 out.write(httpReq.toByteArray(Charsets.US_ASCII))
                 out.flush()
 
@@ -737,8 +737,8 @@ class LiteVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CH_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("LiteVPN")
+            .setSmallIcon(R.drawable.ic_stat_joos)
+            .setContentTitle("JOOS LITE VPN")
             .setContentText(text)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())

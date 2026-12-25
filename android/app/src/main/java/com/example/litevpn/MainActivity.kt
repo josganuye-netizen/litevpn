@@ -275,7 +275,7 @@ class MainActivity : Activity() {
             text = "Salin Log"
             setOnClickListener {
                 val cm = getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("LiteVPN Log", LogStore.read(this@MainActivity)))
+                cm.setPrimaryClip(ClipData.newPlainText("JOOS LITE VPN Log", LogStore.read(this@MainActivity)))
                 Toast.makeText(this@MainActivity, "Log disalin", Toast.LENGTH_SHORT).show()
             }
         }
@@ -765,7 +765,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(android.widget.TextView(ctx).apply {
-            text = "Pengaturan LiteVPN"
+            text = "Pengaturan JOOS LITE VPN"
             setTextColor(Color.parseColor("#F1F5F9"))
             textSize = 18f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -852,7 +852,7 @@ class MainActivity : Activity() {
                 }
             }
             box.addView(android.widget.TextView(ctx).apply {
-                text = "LiteVPN Mod"
+                text = "JOOS LITE VPN"
                 setTextColor(Color.parseColor("#F1F5F9"))
                 textSize = 17f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -975,7 +975,7 @@ class MainActivity : Activity() {
         addSection("LAINNYA")
         addItem(
             "Info Versi & Fitur",
-            "Detail engine dan fitur LiteVPN Mod"
+            "Detail engine dan fitur JOOS LITE VPN"
         ) { showInfoDialog() }
 
         scroll.addView(listWrap)
@@ -1505,7 +1505,7 @@ class MainActivity : Activity() {
                                 }
                             )
                         }
-                        t == "LiteVPN" -> {
+                        t == "JOOS LITE VPN" -> {
                             v.setTextColor(accentText)
                         }
                     }
