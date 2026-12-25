@@ -507,9 +507,10 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = dpPx(34)
             background = roundedCard("#111827", "#243248", 8, 1f)
-            setPadding(dpPx(6), 0, dpPx(6), 0)
+            gravity = android.view.Gravity.CENTER
+            setPadding(dpPx(4), 0, dpPx(4), 0)
             setOnClickListener { cbTls.isChecked = !cbTls.isChecked }
-            takeView(findTlsRow())?.let { v -> if (v is CheckBox) { v.text = "TLS"; v.textSize = 11.5f }; addView(v) }
+            takeView(findTlsRow())?.let { v -> if (v is CheckBox) { v.text = "TLS"; v.textSize = 11.5f; v.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) }; addView(v) }
         }
         xrayContainer.addView(mkRow().apply {
             addView(makeCol(lblSni, etSni, 2.2f, colGap))
@@ -814,15 +815,21 @@ class MainActivity : Activity() {
         }
         val dialog = android.app.Dialog(ctx)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(android.view.Gravity.START or android.view.Gravity.TOP)
+            setLayout((ctx.resources.displayMetrics.widthPixels * 0.78f).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+            setDimAmount(0.45f)
+        }
 
         val root = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(16))
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#2B3A55"))
+                val dTheme = isDarkTheme()
+                setColor(Color.parseColor(if (dTheme) "#0F172A" else "#FFFFFF"))
+                cornerRadii = floatArrayOf(0f, 0f, dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), 0f, 0f)
+                setStroke(dp(1), Color.parseColor(if (dTheme) "#243248" else "#CBD5E1"))
             }
         }
 
@@ -899,6 +906,15 @@ class MainActivity : Activity() {
             })
             listWrap.addView(card)
         }
+
+        addSection("Tampilan")
+        addItem(
+            title = if (isDarkTheme()) "Tema: Mode Malam" else "Tema: Mode Siang",
+            desc = if (isDarkTheme()) "Ketuk untuk beralih ke tema terang" else "Ketuk untuk beralih ke tema gelap",
+            accentHex = "#6366F1",
+            titleHex = if (isDarkTheme()) "#E2E8F0" else "#0F172A",
+            bgHex = if (isDarkTheme()) "#151D30" else "#EEF2FF"
+        ) { toggleTheme() }
 
         fun showInfoDialog() {
             val infoDlg = android.app.Dialog(ctx)
@@ -1463,18 +1479,38 @@ class MainActivity : Activity() {
         applyModTheme()
     }
 
+    private fun isDarkTheme(): Boolean =
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).getBoolean("dark_theme", true)
+
+    private fun toggleTheme() {
+        val next = !isDarkTheme()
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit().putBoolean("dark_theme", next).apply()
+        applyModTheme()
+    }
+
     private fun applyModTheme() {
-        val bgColor = Color.parseColor("#0B1020")
-        val cardColor = Color.parseColor("#151D30")
-        val strokeColor = Color.parseColor("#2B3A55")
+        val dark = isDarkTheme()
+        val bgColor = Color.parseColor(if (dark) "#0B1020" else "#F1F5F9")
+        val barColor = Color.parseColor(if (dark) "#080C18" else "#E2E8F0")
+        val cardColor = Color.parseColor(if (dark) "#111827" else "#FFFFFF")
+        val strokeColor = Color.parseColor(if (dark) "#243248" else "#CBD5E1")
+        val textPrimary = Color.parseColor(if (dark) "#F1F5F9" else "#0F172A")
+        val textMuted = Color.parseColor(if (dark) "#94A3B8" else "#475569")
+        val hintColor = Color.parseColor(if (dark) "#475569" else "#94A3B8")
         val startColor = Color.parseColor("#10B981")
         val stopColor = Color.parseColor("#EF4444")
         val importColor = Color.parseColor("#6366F1")
-        val accentText = Color.parseColor("#38BDF8")
+        val accentText = Color.parseColor(if (dark) "#38BDF8" else "#0284C7")
 
         window.decorView.setBackgroundColor(bgColor)
-        window.statusBarColor = Color.parseColor("#080C18")
-        window.navigationBarColor = Color.parseColor("#080C18")
+        window.statusBarColor = barColor
+        window.navigationBarColor = barColor
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            var flags = window.decorView.systemUiVisibility
+            flags = if (dark) flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+                    else flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            window.decorView.systemUiVisibility = flags
+        }
 
         fun rounded(color: Int, stroke: Int = 0, radius: Float = dpPx(8).toFloat()) = GradientDrawable().apply {
             setColor(color); cornerRadius = radius
@@ -1483,8 +1519,8 @@ class MainActivity : Activity() {
         fun styleTree(v: android.view.View) {
             when (v) {
                 is CheckBox -> {
-                    v.isAllCaps = false; v.textSize = 11.5f; v.setTextColor(Color.parseColor("#E2E8F0"))
-                    v.setPadding(dpPx(2), 0, dpPx(2), 0); v.minimumHeight = 0; v.minHeight = 0
+                    v.isAllCaps = false; v.textSize = 11.5f; v.setTextColor(textPrimary)
+                    v.setPadding(0, 0, 0, 0); v.minimumWidth = 0; v.minWidth = 0; v.minimumHeight = 0; v.minHeight = 0
                 }
                 is android.widget.Button -> {
                     val t = v.text.toString().uppercase()
@@ -1503,8 +1539,8 @@ class MainActivity : Activity() {
                         }
                         "settings_btn" -> {
                             v.isAllCaps = false; v.textSize = 14f; v.setPadding(0, dpPx(6), 0, dpPx(6))
-                            v.setTextColor(Color.parseColor("#E2E8F0"))
-                            v.background = rounded(Color.parseColor("#151D30"), Color.parseColor("#243248"), dpPx(8).toFloat())
+                            v.setTextColor(textPrimary)
+                            v.background = rounded(cardColor, strokeColor, dpPx(8).toFloat())
                             lp?.setMargins(dpPx(3), dpPx(2), 0, dpPx(2))
                         }
                         "tab_dnstt", "tab_xray" -> {
@@ -1512,8 +1548,8 @@ class MainActivity : Activity() {
                             v.isAllCaps = false; v.textSize = 11f
                             v.typeface = if (act) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                             v.setPadding(dpPx(6), dpPx(6), dpPx(6), dpPx(6))
-                            v.setTextColor(Color.parseColor(if (act) "#F8FAFC" else "#64748B"))
-                            v.background = rounded(Color.parseColor(if (act) "#17223B" else "#0F172A"), Color.parseColor(if (act) "#6366F1" else "#1E293B"), dpPx(8).toFloat())
+                            v.setTextColor(if (act) Color.parseColor(if (dark) "#F8FAFC" else "#1E1B4B") else textMuted)
+                            v.background = rounded(Color.parseColor(if (act) (if (dark) "#17223B" else "#E0E7FF") else (if (dark) "#0F172A" else "#E2E8F0")), Color.parseColor(if (act) "#6366F1" else (if (dark) "#1E293B" else "#CBD5E1")), dpPx(8).toFloat())
                             lp?.setMargins(if (v.tag == "tab_dnstt") 0 else dpPx(3), dpPx(2), if (v.tag == "tab_dnstt") dpPx(3) else 0, dpPx(3))
                         }
                         "mode_btn" -> {
@@ -1526,12 +1562,12 @@ class MainActivity : Activity() {
                             val logB = "REFRESH" in t || "SALIN" in t || "HAPUS" in t
                             v.isAllCaps = false; v.textSize = if (logB) 10.5f else 11.5f
                             v.setPadding(dpPx(6), dpPx(if (logB) 5 else 6), dpPx(6), dpPx(if (logB) 5 else 6))
-                            v.setTextColor(Color.parseColor(if (logB) "#CBD5E1" else "#FFFFFF"))
+                            v.setTextColor(if (logB) textPrimary else Color.WHITE)
                             v.background = when {
                                 "START" in t -> rounded(startColor, Color.parseColor("#34D399"), dpPx(8).toFloat())
                                 "STOP" in t -> rounded(stopColor, Color.parseColor("#F87171"), dpPx(8).toFloat())
                                 "IMPOR" in t || "IMPORT" in t -> rounded(importColor, Color.parseColor("#818CF8"), dpPx(8).toFloat())
-                                else -> rounded(Color.parseColor("#111827"), Color.parseColor("#243248"), dpPx(7).toFloat())
+                                else -> rounded(cardColor, strokeColor, dpPx(7).toFloat())
                             }
                             lp?.setMargins(if ("START" in t || "REFRESH" in t) 0 else dpPx(3), dpPx(2), if ("HAPUS" in t) 0 else dpPx(3), dpPx(if (logB) 4 else 2))
                         }
@@ -1539,8 +1575,8 @@ class MainActivity : Activity() {
                     if (lp != null) v.layoutParams = lp
                 }
                 is EditText -> {
-                    v.background = rounded(Color.parseColor("#111827"), Color.parseColor("#243248"), dpPx(8).toFloat())
-                    v.setTextColor(Color.parseColor("#F1F5F9")); v.setHintTextColor(Color.parseColor("#475569"))
+                    v.background = rounded(cardColor, strokeColor, dpPx(8).toFloat())
+                    v.setTextColor(textPrimary); v.setHintTextColor(hintColor)
                     v.textSize = 12f; v.minimumHeight = dpPx(34); v.minHeight = dpPx(34)
                     if ((v.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) v.gravity = android.view.Gravity.CENTER_VERTICAL
                     v.setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))

@@ -19,7 +19,12 @@ data class TunnelProfile(
     val vlessPort: Int = 443,
     val sni: String = "",
     val payload: String = "",
-    val proxyHost: String = ""
+    val proxyHost: String = "",
+    val autoPingEnabled: Boolean = true,
+    val autoPingIntervalSec: Int = 15,
+    val autoPingHost: String = "cp.cloudflare.com",
+    val reconnectDelaySec: Int = 3,
+    val darkTheme: Boolean = true
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -81,7 +86,12 @@ object ProfileStore {
             vlessPort = sp.getInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,
             sni = sp.getString("sni", "") ?: "",
             payload = sp.getString("payload", "") ?: "",
-            proxyHost = sp.getString("proxy_host", "") ?: ""
+            proxyHost = sp.getString("proxy_host", "") ?: "",
+            autoPingEnabled = sp.getBoolean("auto_ping_enabled", true),
+            autoPingIntervalSec = sp.getInt("auto_ping_interval", 15).coerceIn(5, 300),
+            autoPingHost = (sp.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+            reconnectDelaySec = sp.getInt("reconnect_delay", 3).coerceIn(1, 30),
+            darkTheme = sp.getBoolean("dark_theme", true)
         )
     }
 
@@ -102,6 +112,11 @@ object ProfileStore {
             .putString("sni", p.sni.trim())
             .putString("payload", p.payload)
             .putString("proxy_host", p.proxyHost.trim())
+            .putBoolean("auto_ping_enabled", p.autoPingEnabled)
+            .putInt("auto_ping_interval", p.autoPingIntervalSec.coerceIn(5, 300))
+            .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
+            .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
+            .putBoolean("dark_theme", p.darkTheme)
             .apply()
     }
 }
