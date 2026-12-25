@@ -43,22 +43,19 @@ object ResolverManager {
             ?.distinct()
             .orEmpty()
 
-        val (chosenIp, source) = when (mode) {
-            "manual" -> {
-                val ip = cleanHost(manualIp).ifEmpty { "" }
-                ip to "manual"
-            }
+        val (resolvedAddr, source) = when (mode) {
+            "manual" -> normalizeManualAddr(manualIp) to "manual"
             "auto_fallback" -> {
                 val picked = pickWorking(linkDns + fallbacks, domain)
-                picked to (if (linkDns.contains(picked)) "auto_fallback(link)" else "auto_fallback(pub)")
+                "$picked:53" to (if (linkDns.contains(picked)) "auto_fallback(link)" else "auto_fallback(pub)")
             }
             else -> {
                 val first = linkDns.firstOrNull()
-                if (first != null) first to "auto(link)" else "" to "auto(none)"
+                if (first != null) "$first:53" to "auto(link)" else ":53" to "auto(none)"
             }
         }
 
-        return ResolverResult("$chosenIp:53", privateDns, source)
+        return ResolverResult(resolvedAddr, privateDns, source)
     }
 
     @Suppress("DEPRECATION")
@@ -81,6 +78,28 @@ object ResolverManager {
         }
         val colonCount = t.count { it == ':' }
         return if (colonCount == 1) t.substringBefore(":") else t
+    }
+
+    private fun normalizeManualAddr(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ":53"
+        if (t.startsWith("[") && t.contains("]")) {
+            val host = t.substringAfter("[").substringBefore("]")
+            val rest = t.substringAfter("]")
+            if (rest.startsWith(":")) {
+                val port = rest.drop(1).toIntOrNull()
+                if (port != null && port in 1..65535) return "[$host]:$port"
+            }
+            return "[$host]:53"
+        }
+        val colonCount = t.count { it == ':' }
+        if (colonCount == 1) {
+            val host = t.substringBefore(":").trim()
+            val port = t.substringAfter(":").trim().toIntOrNull()
+            if (port != null && port in 1..65535) return "$host:$port"
+            return "$host:53"
+        }
+        return if (colonCount > 1) "[$t]:53" else "$t:53"
     }
 
     private fun pickWorking(candidates: List<String>, domain: String): String {

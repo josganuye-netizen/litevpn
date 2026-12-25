@@ -269,10 +269,20 @@ type MultiUDPConn struct {
 }
 
 func NewMultiUDPConn(n int) (*MultiUDPConn, error) {
+	return NewMultiUDPConnBuf(n, 256*1024, 512)
+}
+
+func NewMultiUDPConnBuf(n, bufBytes, recvQueue int) (*MultiUDPConn, error) {
 	n = clamp(defaultIfZero(n, 8), 1, 16)
+	if bufBytes <= 0 {
+		bufBytes = 256 * 1024
+	}
+	if recvQueue < 256 {
+		recvQueue = 512
+	}
 	m := &MultiUDPConn{
 		conns:  make([]*net.UDPConn, 0, n),
-		recvCh: make(chan udpPacket, 512),
+		recvCh: make(chan udpPacket, recvQueue),
 	}
 	for i := 0; i < n; i++ {
 		c, err := net.ListenUDP("udp", nil)
@@ -280,8 +290,8 @@ func NewMultiUDPConn(n int) (*MultiUDPConn, error) {
 			_ = m.Close()
 			return nil, err
 		}
-		_ = c.SetReadBuffer(256 * 1024)
-		_ = c.SetWriteBuffer(256 * 1024)
+		_ = c.SetReadBuffer(bufBytes)
+		_ = c.SetWriteBuffer(bufBytes)
 		m.conns = append(m.conns, c)
 		m.wg.Add(1)
 		go m.readLoop(c)
@@ -291,7 +301,7 @@ func NewMultiUDPConn(n int) (*MultiUDPConn, error) {
 
 func (m *MultiUDPConn) readLoop(c *net.UDPConn) {
 	defer m.wg.Done()
-	buf := make([]byte, 2048)
+	buf := make([]byte, 4096)
 	for {
 		n, addr, err := c.ReadFromUDP(buf)
 		if err != nil {

@@ -51,39 +51,83 @@ type Preset struct {
 	StreamBuf     int
 	MaxRecvBuf    int
 	UDPBufBytes   int
+	DNSSockets    int
+	RecvQueue     int
+	PollLimit     int
+	InitPollDelay time.Duration
+	MaxPollDelay  time.Duration
+	BurstPoll     int
+	FastKCP       bool
+	KCPInterval   int
+	KCPResend     int
+	KCPNC         int
+	DynamicPoll   bool
 }
 
 func pickPreset(name string) Preset {
 	switch strings.ToLower(name) {
 	case "eco":
 		return Preset{
-			MemLimitBytes: 20 << 20,
-			GOGC:          25,
+			MemLimitBytes: 24 << 20,
+			GOGC:          30,
 			MaxProcs:      2,
-			KCPWnd:        96,
-			StreamBuf:     128 << 10,
-			MaxRecvBuf:    512 << 10,
+			KCPWnd:        128,
+			StreamBuf:     192 << 10,
+			MaxRecvBuf:    1 << 20,
 			UDPBufBytes:   256 << 10,
+			DNSSockets:    4,
+			RecvQueue:     512,
+			PollLimit:     32,
+			InitPollDelay: 250 * time.Millisecond,
+			MaxPollDelay:  5 * time.Second,
+			BurstPoll:     1,
+			FastKCP:       false,
+			KCPInterval:   40,
+			KCPResend:     0,
+			KCPNC:         1,
+			DynamicPoll:   false,
 		}
 	case "turbo":
 		return Preset{
-			MemLimitBytes: 40 << 20,
-			GOGC:          50,
-			MaxProcs:      2,
-			KCPWnd:        384,
-			StreamBuf:     512 << 10,
-			MaxRecvBuf:    2 << 20,
-			UDPBufBytes:   1 << 20,
+			MemLimitBytes: 96 << 20,
+			GOGC:          75,
+			MaxProcs:      4,
+			KCPWnd:        2048,
+			StreamBuf:     1 << 20,
+			MaxRecvBuf:    8 << 20,
+			UDPBufBytes:   2 << 20,
+			DNSSockets:    8,
+			RecvQueue:     2048,
+			PollLimit:     512,
+			InitPollDelay: 40 * time.Millisecond,
+			MaxPollDelay:  1500 * time.Millisecond,
+			BurstPoll:     3,
+			FastKCP:       true,
+			KCPInterval:   10,
+			KCPResend:     2,
+			KCPNC:         1,
+			DynamicPoll:   true,
 		}
 	default:
 		return Preset{
-			MemLimitBytes: 28 << 20,
-			GOGC:          35,
-			MaxProcs:      2,
-			KCPWnd:        192,
-			StreamBuf:     256 << 10,
-			MaxRecvBuf:    1 << 20,
-			UDPBufBytes:   512 << 10,
+			MemLimitBytes: 48 << 20,
+			GOGC:          45,
+			MaxProcs:      3,
+			KCPWnd:        512,
+			StreamBuf:     512 << 10,
+			MaxRecvBuf:    4 << 20,
+			UDPBufBytes:   1 << 20,
+			DNSSockets:    8,
+			RecvQueue:     1024,
+			PollLimit:     128,
+			InitPollDelay: 120 * time.Millisecond,
+			MaxPollDelay:  3 * time.Second,
+			BurstPoll:     2,
+			FastKCP:       true,
+			KCPInterval:   20,
+			KCPResend:     2,
+			KCPNC:         1,
+			DynamicPoll:   true,
 		}
 	}
 }

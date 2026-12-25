@@ -21,14 +21,25 @@ import (
 const idleTimeout = 2 * time.Minute
 
 type Options struct {
-	Domain      string
-	PubkeyHex   string
-	Resolver    string
-	QType       string
-	KCPWnd      int
-	StreamBuf   int
-	MaxRecvBuf  int
-	UDPBufBytes int
+	Domain        string
+	PubkeyHex     string
+	Resolver      string
+	QType         string
+	KCPWnd        int
+	StreamBuf     int
+	MaxRecvBuf    int
+	UDPBufBytes   int
+	Sockets       int
+	RecvQueue     int
+	PollLimit     int
+	InitPollDelay time.Duration
+	MaxPollDelay  time.Duration
+	BurstPoll     int
+	FastKCP       bool
+	KCPInterval   int
+	KCPResend     int
+	KCPNC         int
+	DynamicPoll   bool
 }
 
 func dnsNameCapacity(domain dns.Name) int {
@@ -124,9 +135,20 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		return fmt.Errorf("resolve UDP %q: %w", opt.Resolver, err)
 	}
 	var udpConn net.PacketConn
-	nSockets := 8
-	if mconn, merr := NewMultiUDPConn(nSockets); merr == nil {
-		log.Printf("using MultiUDPConn (%d sockets)", nSockets)
+	nSockets := opt.Sockets
+	if nSockets <= 0 {
+		nSockets = 8
+	}
+	recvQueue := opt.RecvQueue
+	if recvQueue <= 0 {
+		recvQueue = 1024
+	}
+	udpBuf := opt.UDPBufBytes
+	if udpBuf <= 0 {
+		udpBuf = 512 << 10
+	}
+	if mconn, merr := NewMultiUDPConnBuf(nSockets, udpBuf, recvQueue); merr == nil {
+		log.Printf("using MultiUDPConn (%d sockets, buf=%d KiB, q=%d)", nSockets, udpBuf>>10, recvQueue)
 		udpConn = multiUDPPacketConn{mconn}
 	} else {
 		log.Printf("MultiUDPConn gagal (%v), fallback 1 socket", merr)
@@ -134,15 +156,19 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		if lerr != nil {
 			return fmt.Errorf("listen UDP: %w", lerr)
 		}
-		if opt.UDPBufBytes > 0 {
-			_ = lc.SetReadBuffer(opt.UDPBufBytes)
-			_ = lc.SetWriteBuffer(opt.UDPBufBytes)
-		}
+		_ = lc.SetReadBuffer(udpBuf)
+		_ = lc.SetWriteBuffer(udpBuf)
 		udpConn = lc
 	}
 	defer udpConn.Close()
 
-	pconn := NewDNSPacketConn(udpConn, remoteAddr, domain)
+	pconn := NewDNSPacketConnCfg(udpConn, remoteAddr, domain, PollConfig{
+		PollLimit:     opt.PollLimit,
+		InitPollDelay: opt.InitPollDelay,
+		MaxPollDelay:  opt.MaxPollDelay,
+		BurstPoll:     opt.BurstPoll,
+		DynamicPoll:   opt.DynamicPoll,
+	})
 	defer pconn.Close()
 
 	stopLn := context.AfterFunc(ctx, func() {
@@ -171,10 +197,25 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 
 	log.Printf("begin session %08x", conn.GetConv())
 	conn.SetStreamMode(true)
-	conn.SetNoDelay(0, 0, 0, 1)
 	wnd := opt.KCPWnd
 	if wnd <= 0 {
 		wnd = turbotunnel.QueueSize / 2
+	}
+	if opt.FastKCP {
+		interval := opt.KCPInterval
+		if interval <= 0 {
+			interval = 20
+		}
+		resend := opt.KCPResend
+		if resend <= 0 {
+			resend = 2
+		}
+		conn.SetNoDelay(1, interval, resend, opt.KCPNC)
+		conn.SetACKNoDelay(true)
+		conn.SetWriteDelay(false)
+		log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd)
+	} else {
+		conn.SetNoDelay(0, 0, 0, 1)
 	}
 	conn.SetWindowSize(wnd, wnd)
 	if rc := conn.SetMtu(mtu); !rc {

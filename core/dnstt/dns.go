@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -57,9 +59,27 @@ var base32Encoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 // responses are vehicles for carrying data and for our purposes don't need to
 // be correlated. When sending a query, we generate a random ID, and when
 // receiving a response, we ignore the ID.
+type PollConfig struct {
+	PollLimit     int
+	InitPollDelay time.Duration
+	MaxPollDelay  time.Duration
+	BurstPoll     int
+	DynamicPoll   bool
+}
+
+type rttSlot struct {
+	id   uint16
+	sent int64
+}
+
 type DNSPacketConn struct {
 	clientID turbotunnel.ClientID
 	domain   dns.Name
+	pollCfg  PollConfig
+	upWin    *XqUploadWindow
+	rttMu    sync.Mutex
+	rttSlots [2048]rttSlot
+	dynAdj   atomic.Int64
 	// Sending on pollChan permits sendLoop to send an empty polling query.
 	// sendLoop also does its own polling according to a time schedule.
 	pollChan chan struct{}
@@ -69,19 +89,39 @@ type DNSPacketConn struct {
 	*turbotunnel.QueuePacketConn
 }
 
-// NewDNSPacketConn creates a new DNSPacketConn. transport, through its WriteTo
-// and ReadFrom methods, handles the actual sending and receiving the DNS
-// messages encoded by DNSPacketConn. addr is the address to be passed to
-// transport.WriteTo whenever a message needs to be sent.
 func NewDNSPacketConn(transport net.PacketConn, addr net.Addr, domain dns.Name) *DNSPacketConn {
-	// Generate a new random ClientID.
+	return NewDNSPacketConnCfg(transport, addr, domain, PollConfig{})
+}
+
+func NewDNSPacketConnCfg(transport net.PacketConn, addr net.Addr, domain dns.Name, cfg PollConfig) *DNSPacketConn {
+	if cfg.PollLimit <= 0 {
+		cfg.PollLimit = pollLimit
+	}
+	cfg.PollLimit = clamp(cfg.PollLimit, 16, 1024)
+	if cfg.InitPollDelay <= 0 {
+		cfg.InitPollDelay = initPollDelay
+	}
+	if cfg.MaxPollDelay <= 0 {
+		cfg.MaxPollDelay = maxPollDelay
+	}
+	if cfg.MaxPollDelay < cfg.InitPollDelay {
+		cfg.MaxPollDelay = cfg.InitPollDelay
+	}
+	if cfg.BurstPoll <= 0 {
+		cfg.BurstPoll = 1
+	}
+	cfg.BurstPoll = clamp(cfg.BurstPoll, 1, 8)
+
 	clientID := turbotunnel.NewClientID()
 	c := &DNSPacketConn{
 		clientID:        clientID,
 		domain:          domain,
-		pollChan:        make(chan struct{}, pollLimit),
+		pollCfg:         cfg,
+		upWin:           NewXqUploadWindow(cfg.DynamicPoll),
+		pollChan:        make(chan struct{}, cfg.PollLimit),
 		QueuePacketConn: turbotunnel.NewQueuePacketConn(clientID, 0),
 	}
+	log.Printf("dnstt poll cfg limit=%d init=%v max=%v burst=%d dyn=%v", cfg.PollLimit, cfg.InitPollDelay, cfg.MaxPollDelay, cfg.BurstPoll, cfg.DynamicPoll)
 	go func() {
 		err := c.recvLoop(transport)
 		if err != nil {
@@ -150,7 +190,7 @@ func dnsResponsePayload(resp *dns.Message, domain dns.Name) []byte {
 	}
 
 	rx := diagRX.Add(1)
-	if rx <= 6 || (len(payload) > 0 && rx <= 15) || rx%100 == 0 {
+	if rx <= 6 || (len(payload) > 0 && rx <= 15) || rx%500 == 0 {
 		log.Printf("dnstt rx #%d bytes=%d raw=%d type=%d", rx, len(payload), len(answer.Data), answer.Type)
 		if rx <= 10 && len(answer.Data) > 0 {
 			n := len(answer.Data)
@@ -230,6 +270,25 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 			continue
 		}
 
+		if c.pollCfg.DynamicPoll && resp.Flags&0x8000 == 0x8000 {
+			slot := int(resp.ID & 2047)
+			now := time.Now()
+			var sentNs int64
+			c.rttMu.Lock()
+			ent := c.rttSlots[slot]
+			if ent.sent > 0 && ent.id == resp.ID {
+				sentNs = ent.sent
+				c.rttSlots[slot].sent = 0
+			}
+			c.rttMu.Unlock()
+			if sentNs > 0 {
+				rtt := now.Sub(time.Unix(0, sentNs))
+				if rtt > 0 && rtt < 15*time.Second {
+					c.dynAdj.Store(int64(c.upWin.Reply(now, rtt)))
+				}
+			}
+		}
+
 		payload := dnsResponsePayload(&resp, c.domain)
 
 		// Pull out the packets contained in the payload.
@@ -244,14 +303,20 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 			c.QueuePacketConn.QueueIncoming(p, addr)
 		}
 
-		// If the payload contained one or more packets, permit sendLoop
-		// to poll immediately. ACKs on received data will effectively
-		// serve as another stream of polls whose rate is proportional
-		// to the rate of incoming packets.
 		if any {
-			select {
-			case c.pollChan <- struct{}{}:
-			default:
+			burst := c.pollCfg.BurstPoll
+			if c.pollCfg.DynamicPoll {
+				burst += int(c.dynAdj.Load() / 512)
+				if burst > 6 {
+					burst = 6
+				}
+			}
+			for i := 0; i < burst; i++ {
+				select {
+				case c.pollChan <- struct{}{}:
+				default:
+					i = burst
+				}
 			}
 		}
 	}
@@ -285,29 +350,29 @@ func chunks(p []byte, n int) [][]byte {
 //
 //  0. Start with the raw packet contents.
 //
-//	supercalifragilisticexpialidocious
+//     supercalifragilisticexpialidocious
 //
 //  1. Length-prefix the packet and add random padding. A length prefix L < 0xe0
 //     means a data packet of L bytes. A length prefix L ≥ 0xe0 means padding
 //     of L − 0xe0 bytes (not counting the length of the length prefix itself).
 //
-//	\xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious
+//     \xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious
 //
 //  2. Prefix the ClientID.
 //
-//	CLIENTID\xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious
+//     CLIENTID\xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious
 //
 //  3. Base32-encode, without padding and in lower case.
 //
-//	ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3djmrxwg2lpovzq
+//     ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3djmrxwg2lpovzq
 //
 //  4. Break into labels of at most 63 octets.
 //
-//	ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq
+//     ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq
 //
 //  5. Append the domain.
 //
-//	ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq.t.example.com
+//     ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq.t.example.com
 func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) error {
 	var decoded []byte
 	{
@@ -370,10 +435,16 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 		return err
 	}
 
+	if c.pollCfg.DynamicPoll {
+		slot := int(id & 2047)
+		c.rttMu.Lock()
+		c.rttSlots[slot] = rttSlot{id: id, sent: time.Now().UnixNano()}
+		c.rttMu.Unlock()
+	}
 	_, err = transport.WriteTo(buf, addr)
 	if err == nil {
 		tx := diagTX.Add(1)
-		if tx <= 5 || tx%100 == 0 {
+		if tx <= 5 || tx%500 == 0 {
 			log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType())
 		}
 	} else {
@@ -386,7 +457,7 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 // on the network using send. It also does polling with empty packets when
 // requested by pollChan or after a timeout.
 func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error {
-	pollDelay := initPollDelay
+	pollDelay := c.pollCfg.InitPollDelay
 	pollTimer := time.NewTimer(pollDelay)
 	for {
 		var p []byte
@@ -418,17 +489,20 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 			// We're polling because it's been a while since we last
 			// polled. Increase the poll delay.
 			pollDelay = time.Duration(float64(pollDelay) * pollDelayMultiplier)
-			if pollDelay > maxPollDelay {
-				pollDelay = maxPollDelay
+			if pollDelay > c.pollCfg.MaxPollDelay {
+				pollDelay = c.pollCfg.MaxPollDelay
 			}
 		} else {
 			// We're sending an actual data packet, or we're polling
 			// in response to a received packet. Reset the poll
 			// delay to initial.
 			if !pollTimer.Stop() {
-				<-pollTimer.C
+				select {
+				case <-pollTimer.C:
+				default:
+				}
 			}
-			pollDelay = initPollDelay
+			pollDelay = c.pollCfg.InitPollDelay
 		}
 		pollTimer.Reset(pollDelay)
 
@@ -437,6 +511,9 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 		// trying to send more than one packet per query.
 		err := c.send(transport, p, addr)
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
 			log.Printf("send: %v", err)
 			continue
 		}
