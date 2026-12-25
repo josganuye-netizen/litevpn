@@ -1,8 +1,10 @@
 package com.example.litevpn
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 
 data class TunnelProfile(
     val domain: String = "",
@@ -67,11 +69,21 @@ data class TunnelProfile(
     }
 }
 
+data class SavedProfile(
+    val id: String,
+    val name: String,
+    val profile: TunnelProfile,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 object ProfileStore {
     private const val PREF = "litevpn_profile"
+    private const val KEY_PROFILES = "saved_profiles_json"
+    private const val KEY_ACTIVE_ID = "active_profile_id"
 
     fun load(context: Context): TunnelProfile {
         val sp = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val interval = sp.getInt("auto_ping_interval_sec", sp.getInt("auto_ping_interval", 30)).coerceIn(5, 300)
         return TunnelProfile(
             domain = sp.getString("domain", "") ?: "",
             pubkeyHex = sp.getString("pubkey_hex", "") ?: "",
@@ -89,7 +101,7 @@ object ProfileStore {
             payload = sp.getString("payload", "") ?: "",
             proxyHost = sp.getString("proxy_host", "") ?: "",
             autoPingEnabled = sp.getBoolean("auto_ping_enabled", true),
-            autoPingIntervalSec = sp.getInt("auto_ping_interval", 15).coerceIn(5, 300),
+            autoPingIntervalSec = interval,
             autoPingHost = (sp.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
             reconnectDelaySec = sp.getInt("reconnect_delay", 3).coerceIn(1, 30),
             darkTheme = sp.getBoolean("dark_theme", true),
@@ -98,6 +110,7 @@ object ProfileStore {
     }
 
     fun save(context: Context, p: TunnelProfile) {
+        val interval = p.autoPingIntervalSec.coerceIn(5, 300)
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("domain", p.domain.trim())
             .putString("pubkey_hex", p.pubkeyHex.trim())
@@ -115,11 +128,217 @@ object ProfileStore {
             .putString("payload", p.payload)
             .putString("proxy_host", p.proxyHost.trim())
             .putBoolean("auto_ping_enabled", p.autoPingEnabled)
-            .putInt("auto_ping_interval", p.autoPingIntervalSec.coerceIn(5, 300))
+            .putInt("auto_ping_interval", interval)
+            .putInt("auto_ping_interval_sec", interval)
             .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
             .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
             .putBoolean("dark_theme", p.darkTheme)
             .putString("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
             .apply()
     }
+
+    fun suggestName(p: TunnelProfile): String {
+        val isXray = p.activeMode == "xray" || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+        return when {
+            isXray && p.vlessAddress.isNotBlank() -> {
+                val port = if (p.vlessPort in 1..65535) p.vlessPort else 443
+                val proto = if (p.tls) "TLS" else "WS"
+                "XRAY $proto • ${p.vlessAddress.trim()}:$port"
+            }
+            p.domain.isNotBlank() -> "DNSTT • ${p.domain.trim()}"
+            p.vlessAddress.isNotBlank() -> {
+                val port = if (p.vlessPort in 1..65535) p.vlessPort else 443
+                "XRAY • ${p.vlessAddress.trim()}:$port"
+            }
+            else -> "Profil Baru"
+        }
+    }
+
+    fun summary(p: TunnelProfile): String {
+        val isXray = p.activeMode == "xray" || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+        return if (isXray) {
+            val host = p.vlessAddress.trim().ifBlank { "(kosong)" }
+            val port = if (p.vlessPort in 1..65535) p.vlessPort else 443
+            val proto = if (p.tls) "TLS" else "WS"
+            "XRAY $proto • $host:$port"
+        } else {
+            val dom = p.domain.trim().ifBlank { "(kosong)" }
+            "DNSTT ${p.normalizedQtype()} • $dom"
+        }
+    }
+
+    fun getActiveProfileId(context: Context): String =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_ACTIVE_ID, "") ?: ""
+
+    fun setActiveProfileId(context: Context, id: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ACTIVE_ID, id)
+            .apply()
+    }
+
+    fun listProfiles(context: Context): List<SavedProfile> {
+        val sp = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        if (!sp.contains(KEY_PROFILES)) {
+            val cur = load(context)
+            return if (cur.domain.isNotBlank() || cur.vlessAddress.isNotBlank() || cur.uuid.isNotBlank()) {
+                val mode = when {
+                    cur.activeMode == "xray" -> "xray"
+                    cur.activeMode == "dnstt" -> "dnstt"
+                    cur.domain.isBlank() && cur.vlessAddress.isNotBlank() -> "xray"
+                    else -> "dnstt"
+                }
+                val migrated = cur.copy(activeMode = mode)
+                val first = SavedProfile(
+                    id = UUID.randomUUID().toString(),
+                    name = suggestName(migrated),
+                    profile = migrated
+                )
+                saveList(context, listOf(first))
+                setActiveProfileId(context, first.id)
+                listOf(first)
+            } else {
+                saveList(context, emptyList())
+                emptyList()
+            }
+        }
+        val raw = sp.getString(KEY_PROFILES, "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<SavedProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() }
+                val pObj = obj.optJSONObject("profile") ?: continue
+                val prof = profileFromJson(pObj)
+                val name = obj.optString("name", "").ifBlank { suggestName(prof) }
+                val updated = obj.optLong("updated_at", System.currentTimeMillis())
+                out.add(SavedProfile(id = id, name = name, profile = prof, updatedAt = updated))
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun addProfile(context: Context, name: String, p: TunnelProfile): SavedProfile {
+        val list = listProfiles(context).toMutableList()
+        val mode = when {
+            p.activeMode == "xray" -> "xray"
+            p.activeMode == "dnstt" -> "dnstt"
+            p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
+            else -> "dnstt"
+        }
+        val cleanProfile = p.copy(activeMode = mode)
+        val entry = SavedProfile(
+            id = UUID.randomUUID().toString(),
+            name = name.trim().ifEmpty { suggestName(cleanProfile) },
+            profile = cleanProfile,
+            updatedAt = System.currentTimeMillis()
+        )
+        list.add(0, entry)
+        saveList(context, list)
+        setActiveProfileId(context, entry.id)
+        save(context, cleanProfile)
+        return entry
+    }
+
+    fun updateProfile(context: Context, id: String, newName: String, p: TunnelProfile): SavedProfile? {
+        val list = listProfiles(context).toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx < 0) return null
+        val cleanProfile = p.copy(activeMode = if (p.activeMode == "xray") "xray" else "dnstt")
+        val updated = list[idx].copy(
+            name = newName.trim().ifEmpty { suggestName(cleanProfile) },
+            profile = cleanProfile,
+            updatedAt = System.currentTimeMillis()
+        )
+        list[idx] = updated
+        saveList(context, list)
+        return updated
+    }
+
+    fun renameProfile(context: Context, id: String, newName: String): Boolean {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return false
+        val list = listProfiles(context).toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        list[idx] = list[idx].copy(name = clean, updatedAt = System.currentTimeMillis())
+        saveList(context, list)
+        return true
+    }
+
+    fun deleteProfile(context: Context, id: String): Boolean {
+        val list = listProfiles(context).toMutableList()
+        val removed = list.removeAll { it.id == id }
+        if (!removed) return false
+        saveList(context, list)
+        if (getActiveProfileId(context) == id) {
+            setActiveProfileId(context, "")
+        }
+        return true
+    }
+
+    private fun saveList(context: Context, list: List<SavedProfile>) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("updated_at", item.updatedAt)
+                    .put("profile", profileToJson(item.profile))
+            )
+        }
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROFILES, arr.toString())
+            .apply()
+    }
+
+    private fun profileToJson(p: TunnelProfile): JSONObject = JSONObject()
+        .put("domain", p.domain.trim())
+        .put("pubkey_hex", p.pubkeyHex.trim())
+        .put("resolver_mode", p.resolverMode)
+        .put("manual_resolver", p.manualResolver.trim())
+        .put("qtype", p.normalizedQtype())
+        .put("preset", p.preset)
+        .put("uuid", p.uuid.trim())
+        .put("ws_path", p.wsPath.trim())
+        .put("ws_host", p.wsHost.trim())
+        .put("tls", p.tls)
+        .put("vless_address", p.vlessAddress.trim())
+        .put("vless_port", if (p.vlessPort in 1..65535) p.vlessPort else 443)
+        .put("sni", p.sni.trim())
+        .put("payload", p.payload)
+        .put("proxy_host", p.proxyHost.trim())
+        .put("auto_ping_enabled", p.autoPingEnabled)
+        .put("auto_ping_interval", p.autoPingIntervalSec.coerceIn(5, 300))
+        .put("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
+        .put("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
+        .put("dark_theme", p.darkTheme)
+        .put("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
+
+    private fun profileFromJson(o: JSONObject): TunnelProfile = TunnelProfile(
+        domain = o.optString("domain", ""),
+        pubkeyHex = o.optString("pubkey_hex", ""),
+        resolverMode = o.optString("resolver_mode", "auto"),
+        manualResolver = o.optString("manual_resolver", ""),
+        qtype = o.optString("qtype", "TXT"),
+        preset = o.optString("preset", "balanced"),
+        uuid = o.optString("uuid", ""),
+        wsPath = o.optString("ws_path", "/ws"),
+        wsHost = o.optString("ws_host", ""),
+        tls = o.optBoolean("tls", false),
+        vlessAddress = o.optString("vless_address", ""),
+        vlessPort = o.optInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,
+        sni = o.optString("sni", ""),
+        payload = o.optString("payload", ""),
+        proxyHost = o.optString("proxy_host", ""),
+        autoPingEnabled = o.optBoolean("auto_ping_enabled", true),
+        autoPingIntervalSec = o.optInt("auto_ping_interval", 30).coerceIn(5, 300),
+        autoPingHost = o.optString("auto_ping_host", "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+        reconnectDelaySec = o.optInt("reconnect_delay", 3).coerceIn(1, 30),
+        darkTheme = o.optBoolean("dark_theme", true),
+        activeMode = o.optString("active_mode", "dnstt")
+    )
 }

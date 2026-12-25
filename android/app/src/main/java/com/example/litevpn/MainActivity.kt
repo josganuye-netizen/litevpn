@@ -630,6 +630,10 @@ class MainActivity : Activity() {
     }
 
     private fun showImportDialog() {
+        if (isVpnLocked()) {
+            toastLocked()
+            return
+        }
         val dlgWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpPx(16), dpPx(8), dpPx(16), 0)
@@ -645,8 +649,14 @@ class MainActivity : Activity() {
             isChecked = false
             textSize = 12f
         }
+        val cbSaveList = CheckBox(this).apply {
+            text = "Simpan juga ke daftar Kelola Profil"
+            isChecked = true
+            textSize = 12f
+        }
         dlgWrap.addView(inputBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         dlgWrap.addView(cbClearOld, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpPx(6) })
+        dlgWrap.addView(cbSaveList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpPx(2) })
         val dialog = AlertDialog.Builder(this)
             .setTitle("Impor Link / Konfigurasi")
             .setView(dlgWrap)
@@ -673,9 +683,21 @@ class MainActivity : Activity() {
                         "dnstt" in fmt || "maxdns" in fmt || "slowdns" in fmt -> "dnstt"
                         else -> activeTab
                     }
-                    val finalProfile = res.profile.copy(activeMode = targetTab, darkTheme = isDarkTheme())
+                    val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+                    val finalProfile = res.profile.copy(
+                        activeMode = targetTab,
+                        darkTheme = isDarkTheme(),
+                        autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+                        autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+                        autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+                        reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
+                    )
                     applyProfileToUi(finalProfile)
-                    ProfileStore.save(this, finalProfile)
+                    if (cbSaveList.isChecked) {
+                        ProfileStore.addProfile(this, ProfileStore.suggestName(finalProfile), finalProfile)
+                    } else {
+                        ProfileStore.save(this, finalProfile)
+                    }
                     switchTab(targetTab)
                     val msg = "Diimpor (${res.detectedFormat}) -> tab ${targetTab.uppercase(Locale.ROOT)}: ${res.appliedFields.joinToString(", ")}"
                     LogStore.append(this, "IMPORT", msg)
@@ -701,9 +723,104 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private var vpnStarting: Boolean = false
+
+    private fun isVpnLocked(statusMsg: String? = null): Boolean {
+        val raw = try { File(filesDir, "vpn_status.txt").readText() } catch (_: Throwable) { "" }
+        if (raw.startsWith("1|")) return true
+        if (vpnStarting) return true
+        val lower = (statusMsg ?: if (::tvStatus.isInitialized) tvStatus.text.toString().substringAfter("Status:", "") else "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        return lower.startsWith("aktif") ||
+            lower.contains("memeriksa") ||
+            lower.contains("menghubungkan") ||
+            lower.contains("memutuskan") ||
+            lower.contains("membuat") ||
+            lower.contains("menjalankan")
+    }
+
+    private fun toastLocked() {
+        Toast.makeText(this, "Matikan VPN dulu sebelum mengubah konfigurasi", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyFormLock(locked: Boolean) {
+        val dimAlpha = if (locked) 0.55f else 1f
+        fun walk(v: View) {
+            if (::cardPayload.isInitialized && v === cardPayload) {
+                v.isEnabled = !locked
+                v.isClickable = !locked
+                v.isFocusable = !locked
+                v.alpha = dimAlpha
+                return
+            }
+            if (::cardProxy.isInitialized && v === cardProxy) {
+                v.isEnabled = !locked
+                v.isClickable = !locked
+                v.isFocusable = !locked
+                v.alpha = dimAlpha
+                return
+            }
+            if (::tlsBox.isInitialized && v === tlsBox) {
+                v.isEnabled = !locked
+                v.isClickable = !locked
+                v.isFocusable = !locked
+                v.alpha = dimAlpha
+                if (::cbTls.isInitialized) {
+                    cbTls.isEnabled = !locked
+                    cbTls.isClickable = !locked
+                    cbTls.alpha = 1f
+                }
+                return
+            }
+            when (v) {
+                is EditText -> {
+                    v.isEnabled = !locked
+                    v.isFocusable = !locked
+                    v.isFocusableInTouchMode = !locked
+                    v.isClickable = !locked
+                    v.isLongClickable = !locked
+                    v.isCursorVisible = !locked
+                    if (locked) v.clearFocus()
+                    v.alpha = dimAlpha
+                }
+                is android.widget.Spinner -> {
+                    v.isEnabled = !locked
+                    v.isClickable = !locked
+                    v.isFocusable = !locked
+                    v.alpha = dimAlpha
+                }
+                is CheckBox -> {
+                    v.isEnabled = !locked
+                    v.isClickable = !locked
+                    v.alpha = dimAlpha
+                }
+                is android.widget.Button -> {
+                    val t = v.text.toString().uppercase(Locale.ROOT)
+                    val tag = v.tag?.toString()
+                    if (tag == "tab_dnstt" || tag == "tab_xray" || (tag != "chip" && tag != "settings_btn" && "START" in t)) {
+                        v.isEnabled = !locked
+                        v.isClickable = !locked
+                        v.alpha = dimAlpha
+                    }
+                }
+                is ViewGroup -> {
+                    for (i in 0 until v.childCount) walk(v.getChildAt(i))
+                }
+            }
+        }
+        window.decorView.post { walk(window.decorView) }
+    }
+
     private fun updateStatusText(msg: String) {
         tvStatus.text = "Status: $msg"
         val lower = msg.lowercase(Locale.ROOT)
+        val raw = try { File(filesDir, "vpn_status.txt").readText() } catch (_: Throwable) { "" }
+        if (raw.startsWith("1|")) {
+            vpnStarting = false
+        } else if (lower.contains("terputus") || lower.contains("gagal") || lower.contains("err") || lower.contains("crash") || lower.contains("dicabut")) {
+            vpnStarting = false
+        }
         val color = when {
             lower.startsWith("aktif") -> Color.parseColor("#6BE08B")
             lower.contains("menghubungkan") || lower.contains("memutuskan") || lower.contains("membuat") || lower.contains("menjalankan") ->
@@ -713,6 +830,7 @@ class MainActivity : Activity() {
             else -> Color.parseColor("#DCE3E8")
         }
         tvStatus.setTextColor(color)
+        applyFormLock(isVpnLocked(msg))
     }
 
     private fun readSavedStatus() {
@@ -737,27 +855,38 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun currentProfile(): TunnelProfile = TunnelProfile(
-        domain = etDomain.text.toString().trim(),
-        pubkeyHex = etPubkey.text.toString().trim(),
-        resolverMode = resolverModes[spResolverMode.selectedItemPosition.coerceIn(0, resolverModes.lastIndex)],
-        manualResolver = etManualResolver.text.toString().trim(),
-        qtype = etQtype.text.toString().trim().uppercase(Locale.ROOT).ifEmpty { "TXT" },
-        preset = presets[spPreset.selectedItemPosition.coerceIn(0, presets.lastIndex)],
-        uuid = etUuid.text.toString().trim(),
-        wsPath = etWsPath.text.toString().trim(),
-        wsHost = etWsHost.text.toString().trim(),
-        tls = cbTls.isChecked,
-        vlessAddress = etVlessAddress.text.toString().trim(),
-        vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
-        sni = etSni.text.toString().trim(),
-        payload = etPayload.text.toString(),
-        proxyHost = etProxyHost.text.toString().trim(),
-        darkTheme = isDarkTheme(),
-        activeMode = activeTab
-    )
+    private fun currentProfile(): TunnelProfile {
+        val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        return TunnelProfile(
+            domain = etDomain.text.toString().trim(),
+            pubkeyHex = etPubkey.text.toString().trim(),
+            resolverMode = resolverModes[spResolverMode.selectedItemPosition.coerceIn(0, resolverModes.lastIndex)],
+            manualResolver = etManualResolver.text.toString().trim(),
+            qtype = etQtype.text.toString().trim().uppercase(Locale.ROOT).ifEmpty { "TXT" },
+            preset = presets[spPreset.selectedItemPosition.coerceIn(0, presets.lastIndex)],
+            uuid = etUuid.text.toString().trim(),
+            wsPath = etWsPath.text.toString().trim(),
+            wsHost = etWsHost.text.toString().trim(),
+            tls = cbTls.isChecked,
+            vlessAddress = etVlessAddress.text.toString().trim(),
+            vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
+            sni = etSni.text.toString().trim(),
+            payload = etPayload.text.toString(),
+            proxyHost = etProxyHost.text.toString().trim(),
+            autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+            autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+            autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+            reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30),
+            darkTheme = isDarkTheme(),
+            activeMode = activeTab
+        )
+    }
 
     private fun onStartClicked() {
+        if (isVpnLocked()) {
+            toastLocked()
+            return
+        }
         val p = currentProfile()
         val isXrayTab = activeTab == "xray"
         if (isXrayTab) {
@@ -828,6 +957,8 @@ class MainActivity : Activity() {
     }
 
     private fun launchService(p: TunnelProfile) {
+        vpnStarting = true
+        applyFormLock(true)
         val i = Intent(this, LiteVpnService::class.java)
             .setAction(LiteVpnService.ACTION_START)
             .putExtra(LiteVpnService.EXTRA_DOMAIN, if (activeTab == "xray") "" else p.domain)
@@ -1059,6 +1190,7 @@ class MainActivity : Activity() {
                     prefs.edit()
                         .putBoolean("auto_ping_enabled", cbAuto.isChecked)
                         .putInt("auto_ping_interval_sec", sec)
+                        .putInt("auto_ping_interval", sec)
                         .apply()
                     val st = if (cbAuto.isChecked) "ON (${sec}s)" else "OFF"
                     Toast.makeText(ctx, "Auto Ping: $st", Toast.LENGTH_SHORT).show()
@@ -1068,39 +1200,192 @@ class MainActivity : Activity() {
         }
 
         fun showProfileManagerDialog() {
-            val items = arrayOf(
-                "Simpan Profil Saat Ini",
-                "Muat Profil Tersimpan",
-                "Tambah Profil Baru (Kosongkan Form)",
-                "Edit Profil via Impor Link"
-            )
-            AlertDialog.Builder(ctx)
-                .setTitle("Kelola Profil")
-                .setItems(items) { _, which ->
-                    when (which) {
-                        0 -> {
-                            ProfileStore.save(ctx, currentProfile())
-                            Toast.makeText(ctx, "Profil disimpan", Toast.LENGTH_SHORT).show()
-                        }
-                        1 -> {
-                            val p = ProfileStore.load(ctx)
-                            applyProfileToUi(p)
-                            val targetTab = when {
-                                p.activeMode == "xray" -> "xray"
-                                p.activeMode == "dnstt" -> "dnstt"
-                                p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
-                                else -> "dnstt"
-                            }
-                            switchTab(targetTab, persist = false)
-                            Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
-                        }
-                        2 -> {
-                            val fresh = TunnelProfile(activeMode = activeTab, darkTheme = isDarkTheme())
-                            applyProfileToUi(fresh)
-                            Toast.makeText(ctx, "Form dikosongkan untuk profil baru", Toast.LENGTH_SHORT).show()
-                        }
-                        3 -> showImportDialog()
+            fun showSaveNewProfileDialog() {
+                val cur = currentProfile()
+                val wrap = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(12), dp(18), dp(4))
+                }
+                val lbl = TextView(ctx).apply {
+                    text = "Nama akun server (${ProfileStore.summary(cur)})"
+                    textSize = 12f
+                    setPadding(0, 0, 0, dp(4))
+                }
+                val etName = EditText(ctx).apply {
+                    hint = "mis. Kozel SG TLS"
+                    setText(ProfileStore.suggestName(cur))
+                    setSelection(0, text.length)
+                    isSingleLine = true
+                }
+                wrap.addView(lbl)
+                wrap.addView(etName)
+                AlertDialog.Builder(ctx)
+                    .setTitle("Simpan Profil Baru")
+                    .setView(wrap)
+                    .setPositiveButton("Simpan") { _, _ ->
+                        val name = etName.text.toString().trim().ifEmpty { ProfileStore.suggestName(cur) }
+                        ProfileStore.addProfile(ctx, name, cur)
+                        Toast.makeText(ctx, "Profil ditambahkan: $name", Toast.LENGTH_SHORT).show()
+                        showProfileManagerDialog()
                     }
+                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                    .show()
+            }
+
+            fun showRenameProfileDialog(sp: SavedProfile) {
+                val wrap = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(12), dp(18), dp(4))
+                }
+                val etName = EditText(ctx).apply {
+                    setText(sp.name)
+                    setSelection(0, text.length)
+                    isSingleLine = true
+                }
+                wrap.addView(etName)
+                AlertDialog.Builder(ctx)
+                    .setTitle("Ganti Nama Profil")
+                    .setView(wrap)
+                    .setPositiveButton("Simpan") { _, _ ->
+                        val name = etName.text.toString().trim()
+                        if (name.isNotEmpty()) {
+                            ProfileStore.renameProfile(ctx, sp.id, name)
+                            Toast.makeText(ctx, "Nama diubah: $name", Toast.LENGTH_SHORT).show()
+                        }
+                        showProfileManagerDialog()
+                    }
+                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                    .show()
+            }
+
+            fun showProfileItemActions(sp: SavedProfile) {
+                val actions = arrayOf(
+                    "Muat ke Form",
+                    "Simpan / Timpa dengan Form Saat Ini",
+                    "Ganti Nama",
+                    "Hapus"
+                )
+                AlertDialog.Builder(ctx)
+                    .setTitle(sp.name)
+                    .setItems(actions) { _, which ->
+                        when (which) {
+                            0 -> {
+                                if (isVpnLocked()) {
+                                    toastLocked()
+                                    return@setItems
+                                }
+                                val targetTab = when {
+                                    sp.profile.activeMode == "xray" -> "xray"
+                                    sp.profile.activeMode == "dnstt" -> "dnstt"
+                                    sp.profile.domain.isBlank() && sp.profile.vlessAddress.isNotBlank() -> "xray"
+                                    else -> "dnstt"
+                                }
+                                val loaded = sp.profile.copy(
+                                    activeMode = targetTab,
+                                    darkTheme = isDarkTheme(),
+                                    autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+                                    autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+                                    autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+                                    reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
+                                )
+                                applyProfileToUi(loaded)
+                                ProfileStore.save(ctx, loaded)
+                                ProfileStore.setActiveProfileId(ctx, sp.id)
+                                switchTab(targetTab, persist = false)
+                                Toast.makeText(ctx, "Profil dimuat: ${sp.name}", Toast.LENGTH_SHORT).show()
+                            }
+                            1 -> {
+                                val cur = currentProfile()
+                                ProfileStore.updateProfile(ctx, sp.id, sp.name, cur)
+                                ProfileStore.setActiveProfileId(ctx, sp.id)
+                                ProfileStore.save(ctx, cur)
+                                Toast.makeText(ctx, "Profil diperbarui: ${sp.name}", Toast.LENGTH_SHORT).show()
+                                showProfileManagerDialog()
+                            }
+                            2 -> showRenameProfileDialog(sp)
+                            3 -> {
+                                AlertDialog.Builder(ctx)
+                                    .setTitle("Hapus Profil")
+                                    .setMessage("Hapus akun "${sp.name}"?")
+                                    .setPositiveButton("Hapus") { _, _ ->
+                                        ProfileStore.deleteProfile(ctx, sp.id)
+                                        Toast.makeText(ctx, "Profil dihapus", Toast.LENGTH_SHORT).show()
+                                        showProfileManagerDialog()
+                                    }
+                                    .setNegativeButton("Batal") { _, _ -> showProfileManagerDialog() }
+                                    .show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                    .show()
+            }
+
+            val list = ProfileStore.listProfiles(ctx)
+            val activeId = ProfileStore.getActiveProfileId(ctx)
+            val builder = AlertDialog.Builder(ctx)
+                .setTitle("Kelola Profil (${list.size})")
+
+            if (list.isEmpty()) {
+                builder.setMessage("Belum ada akun server tersimpan. Tekan "+ Simpan" untuk menambahkan konfigurasi di form.")
+            } else {
+                val adapter = object : android.widget.ArrayAdapter<SavedProfile>(
+                    ctx,
+                    android.R.layout.simple_list_item_2,
+                    android.R.id.text1,
+                    list
+                ) {
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                        val v = convertView ?: android.view.LayoutInflater.from(parent.context)
+                            .inflate(android.R.layout.simple_list_item_2, parent, false)
+                        val item = list[position]
+                        val isActive = item.id == activeId
+                        val tv1 = v.findViewById<TextView>(android.R.id.text1)
+                        val tv2 = v.findViewById<TextView>(android.R.id.text2)
+                        tv1.text = if (isActive) "● ${item.name} (aktif)" else "○ ${item.name}"
+                        tv1.typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                        tv2.text = ProfileStore.summary(item.profile)
+                        return v
+                    }
+                }
+                builder.setAdapter(adapter) { _, which ->
+                    list.getOrNull(which)?.let { showProfileItemActions(it) }
+                }
+            }
+
+            builder
+                .setPositiveButton("+ Simpan") { _, _ -> showSaveNewProfileDialog() }
+                .setNeutralButton("Aksi") { _, _ ->
+                    val extras = arrayOf(
+                        "Kosongkan Form (Akun Baru)",
+                        "Impor Link ke Daftar"
+                    )
+                    AlertDialog.Builder(ctx)
+                        .setTitle("Aksi Profil")
+                        .setItems(extras) { _, which ->
+                            when (which) {
+                                0 -> {
+                                    if (isVpnLocked()) {
+                                        toastLocked()
+                                        return@setItems
+                                    }
+                                    val fresh = TunnelProfile(
+                                        activeMode = activeTab,
+                                        darkTheme = isDarkTheme(),
+                                        autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+                                        autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+                                        autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+                                        reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
+                                    )
+                                    applyProfileToUi(fresh)
+                                    ProfileStore.setActiveProfileId(ctx, "")
+                                    Toast.makeText(ctx, "Form dikosongkan untuk akun baru", Toast.LENGTH_SHORT).show()
+                                }
+                                1 -> showImportDialog()
+                            }
+                        }
+                        .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                        .show()
                 }
                 .setNegativeButton("Tutup", null)
                 .show()
@@ -1146,9 +1431,17 @@ class MainActivity : Activity() {
             "VLESS, Xray, DNSTT, atau JSON ke form aktif",
             accentHex = "#6366F1"
         ) { showImportDialog() }
+        val savedProfiles = ProfileStore.listProfiles(ctx)
+        val activeSavedId = ProfileStore.getActiveProfileId(ctx)
+        val activeSaved = savedProfiles.firstOrNull { it.id == activeSavedId }
+        val profileDesc = when {
+            savedProfiles.isEmpty() -> "Belum ada akun tersimpan • ketuk untuk simpan"
+            activeSaved != null -> "${savedProfiles.size} akun • Aktif: ${activeSaved.name}"
+            else -> "${savedProfiles.size} akun tersimpan • ketuk untuk pilih / kelola"
+        }
         addItem(
             "Kelola Profil",
-            "Simpan, muat, tambah baru, atau edit profil dalam satu menu",
+            profileDesc,
             accentHex = "#10B981"
         ) { showProfileManagerDialog() }
 
@@ -1164,6 +1457,10 @@ class MainActivity : Activity() {
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
         ) {
+            if (isVpnLocked()) {
+                toastLocked()
+                return@addItem
+            }
             etPayload.setText("")
             updatePayloadProxyCards()
             Toast.makeText(ctx, "Payload direset", Toast.LENGTH_SHORT).show()
@@ -1175,6 +1472,10 @@ class MainActivity : Activity() {
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
         ) {
+            if (isVpnLocked()) {
+                toastLocked()
+                return@addItem
+            }
             etVlessAddress.setText("")
             etVlessPort.setText("443")
             etUuid.setText("")
@@ -1197,6 +1498,10 @@ class MainActivity : Activity() {
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
         ) {
+            if (isVpnLocked()) {
+                toastLocked()
+                return@addItem
+            }
             etDomain.setText("")
             etPubkey.setText("")
             etManualResolver.setText("")
@@ -1407,6 +1712,10 @@ class MainActivity : Activity() {
         }
 
     private fun showPayloadDialog() {
+        if (isVpnLocked()) {
+            toastLocked()
+            return
+        }
         val dialog = android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
@@ -1545,6 +1854,10 @@ class MainActivity : Activity() {
     }
 
     private fun showProxyDialog() {
+        if (isVpnLocked()) {
+            toastLocked()
+            return
+        }
         val dialog = android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
@@ -1626,6 +1939,10 @@ class MainActivity : Activity() {
     }
 
     private fun switchTab(tab: String, persist: Boolean = true) {
+        if (persist && isVpnLocked()) {
+            toastLocked()
+            return
+        }
         activeTab = if (tab == "xray") "xray" else "dnstt"
         if (persist) {
             getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit()
@@ -1798,7 +2115,10 @@ class MainActivity : Activity() {
             }
         }
         updateTlsBoxUi()
-        window.decorView.post { styleTree(window.decorView) }
+        window.decorView.post {
+            styleTree(window.decorView)
+            applyFormLock(isVpnLocked())
+        }
     }
 
 }
