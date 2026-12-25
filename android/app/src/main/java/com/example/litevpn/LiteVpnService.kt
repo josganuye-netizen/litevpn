@@ -302,7 +302,7 @@ class LiteVpnService : VpnService() {
         val readerThread = Thread({
             try {
                 val coreTsRe = Regex("""^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+""")
-                var lastTxAt = 0L; var lastRxAt = 0L; var lastDropAt = 0L
+                var lastDropAt = 0L
                 proc.inputStream.bufferedReader().use { br ->
                     while (true) {
                         val line = br.readLine() ?: break
@@ -310,9 +310,8 @@ class LiteVpnService : VpnService() {
                         val nowMs = System.currentTimeMillis()
                         val skip = when {
                             clean.startsWith("begin stream ") -> true
-                            clean.startsWith("dnstt rx ") && "rawhex=" in clean -> true
-                            clean.startsWith("dnstt tx ") -> (nowMs - lastTxAt < 60_000L).also { if (!it) lastTxAt = nowMs }
-                            clean.startsWith("dnstt rx ") -> (nowMs - lastRxAt < 60_000L).also { if (!it) lastRxAt = nowMs }
+                            clean.startsWith("dnstt tx ") -> true
+                            clean.startsWith("dnstt rx ") -> true
                             clean.startsWith("dnstt drop ") -> (nowMs - lastDropAt < 30_000L).also { if (!it) lastDropAt = nowMs }
                             else -> false
                         }
