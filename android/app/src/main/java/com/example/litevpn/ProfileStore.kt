@@ -83,7 +83,7 @@ object ProfileStore {
 
     fun load(context: Context): TunnelProfile {
         val sp = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        val interval = sp.getInt("auto_ping_interval_sec", sp.getInt("auto_ping_interval", 30)).coerceIn(5, 300)
+        val interval = sp.getInt("auto_ping_interval_sec", sp.getInt("auto_ping_interval_sec", 30)).coerceIn(5, 300)
         return TunnelProfile(
             domain = sp.getString("domain", "") ?: "",
             pubkeyHex = sp.getString("pubkey_hex", "") ?: "",
@@ -128,7 +128,7 @@ object ProfileStore {
             .putString("payload", p.payload)
             .putString("proxy_host", p.proxyHost.trim())
             .putBoolean("auto_ping_enabled", p.autoPingEnabled)
-            .putInt("auto_ping_interval", interval)
+            .putInt("auto_ping_interval_sec", interval)
             .putInt("auto_ping_interval_sec", interval)
             .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
             .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
@@ -312,7 +312,7 @@ object ProfileStore {
         .put("payload", p.payload)
         .put("proxy_host", p.proxyHost.trim())
         .put("auto_ping_enabled", p.autoPingEnabled)
-        .put("auto_ping_interval", p.autoPingIntervalSec.coerceIn(5, 300))
+        .put("auto_ping_interval_sec", p.autoPingIntervalSec.coerceIn(5, 300))
         .put("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
         .put("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
         .put("dark_theme", p.darkTheme)
@@ -335,7 +335,7 @@ object ProfileStore {
         payload = o.optString("payload", ""),
         proxyHost = o.optString("proxy_host", ""),
         autoPingEnabled = o.optBoolean("auto_ping_enabled", true),
-        autoPingIntervalSec = o.optInt("auto_ping_interval", 30).coerceIn(5, 300),
+        autoPingIntervalSec = o.optInt("auto_ping_interval_sec", 30).coerceIn(5, 300),
         autoPingHost = o.optString("auto_ping_host", "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
         reconnectDelaySec = o.optInt("reconnect_delay", 3).coerceIn(1, 30),
         darkTheme = o.optBoolean("dark_theme", true),

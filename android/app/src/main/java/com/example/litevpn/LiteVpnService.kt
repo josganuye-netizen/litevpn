@@ -301,10 +301,22 @@ class LiteVpnService : VpnService() {
 
         val readerThread = Thread({
             try {
+                val coreTsRe = Regex("""^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+""")
+                var lastTxAt = 0L; var lastRxAt = 0L; var lastDropAt = 0L
                 proc.inputStream.bufferedReader().use { br ->
                     while (true) {
                         val line = br.readLine() ?: break
-                        LogStore.append(this, "CORE", line)
+                        val clean = line.replaceFirst(coreTsRe, "")
+                        val nowMs = System.currentTimeMillis()
+                        val skip = when {
+                            clean.startsWith("begin stream ") -> true
+                            clean.startsWith("dnstt rx ") && "rawhex=" in clean -> true
+                            clean.startsWith("dnstt tx ") -> (nowMs - lastTxAt < 60_000L).also { if (!it) lastTxAt = nowMs }
+                            clean.startsWith("dnstt rx ") -> (nowMs - lastRxAt < 60_000L).also { if (!it) lastRxAt = nowMs }
+                            clean.startsWith("dnstt drop ") -> (nowMs - lastDropAt < 30_000L).also { if (!it) lastDropAt = nowMs }
+                            else -> false
+                        }
+                        if (!skip) LogStore.append(this, "CORE", clean)
                         if (line.startsWith("READY ")) {
                             readyFlag.set(true)
                             readyLatch.countDown()
@@ -479,6 +491,7 @@ class LiteVpnService : VpnService() {
         val timeoutMs = timeoutSec * 1000
         val autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true)
         val autoPingIntervalMs = prefs.getInt("auto_ping_interval_sec", 30).coerceIn(5, 300) * 1000L
+        val pingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").trim().ifBlank { "cp.cloudflare.com" }
         val runPeriodic = periodic || autoPingEnabled
         val t = Thread({
             if (!pingInFlight.compareAndSet(false, true)) {
@@ -491,11 +504,11 @@ class LiteVpnService : VpnService() {
             var lastLogAt = 0L
             try {
                 if (!canContinue(seq)) return@Thread
-                var res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                var res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
                 if (!res.ok && !manual && canContinue(seq) && pingGen.get() == myGen) {
                     try { Thread.sleep(800L) } catch (_: InterruptedException) { return@Thread }
                     if (canContinue(seq) && pingGen.get() == myGen) {
-                        res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                        res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
                     }
                 }
                 if (!canContinue(seq)) return@Thread
@@ -516,18 +529,18 @@ class LiteVpnService : VpnService() {
             while (sleepCancelable(autoPingIntervalMs, seq, myGen)) {
                 if (!pingInFlight.compareAndSet(false, true)) continue
                 try {
-                    val res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
+                    val res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
                     if (!canContinue(seq) || pingGen.get() != myGen) return@Thread
                     val now = System.currentTimeMillis()
                     if (res.ok) {
                         updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
-                        if (lastOk != true || now - lastLogAt >= 60_000L) {
+                        run {
                             LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
                             lastLogAt = now
                         }
                     } else {
                         updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
-                        if (lastOk != false || now - lastLogAt >= 60_000L) {
+                        run {
                             LogStore.append(this, "PING", "GAGAL (${res.detail})")
                             lastLogAt = now
                         }
