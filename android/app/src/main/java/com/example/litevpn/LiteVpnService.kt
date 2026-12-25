@@ -473,7 +473,13 @@ class LiteVpnService : VpnService() {
 
     private fun startPingThread(seq: Long, label: String, isDirect: Boolean, manual: Boolean, periodic: Boolean) {
         val myGen = if (manual) pingGen.get() else pingGen.incrementAndGet()
-        val timeoutMs = if (isDirect) 5000 else 10000
+        val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        val defaultTimeoutSec = if (isDirect) 5 else 10
+        val timeoutSec = prefs.getInt("custom_timeout_sec", defaultTimeoutSec).coerceIn(3, 120)
+        val timeoutMs = timeoutSec * 1000
+        val autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true)
+        val autoPingIntervalMs = prefs.getInt("auto_ping_interval_sec", 30).coerceIn(5, 300) * 1000L
+        val runPeriodic = periodic || autoPingEnabled
         val t = Thread({
             if (!pingInFlight.compareAndSet(false, true)) {
                 if (manual) {
@@ -506,8 +512,8 @@ class LiteVpnService : VpnService() {
                 pingInFlight.set(false)
             }
 
-            if (!periodic) return@Thread
-            while (sleepCancelable(20_000L, seq, myGen)) {
+            if (!runPeriodic) return@Thread
+            while (sleepCancelable(autoPingIntervalMs, seq, myGen)) {
                 if (!pingInFlight.compareAndSet(false, true)) continue
                 try {
                     val res = probeSocks5HttpPing("cp.cloudflare.com", "/generate_204", timeoutMs)
