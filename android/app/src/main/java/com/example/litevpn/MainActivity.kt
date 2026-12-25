@@ -1306,7 +1306,7 @@ class MainActivity : Activity() {
                             3 -> {
                                 AlertDialog.Builder(ctx)
                                     .setTitle("Hapus Profil")
-                                    .setMessage("Hapus akun "${sp.name}"?")
+                                    .setMessage("Hapus akun \"${sp.name}\"?")
                                     .setPositiveButton("Hapus") { _, _ ->
                                         ProfileStore.deleteProfile(ctx, sp.id)
                                         Toast.makeText(ctx, "Profil dihapus", Toast.LENGTH_SHORT).show()
@@ -1327,7 +1327,7 @@ class MainActivity : Activity() {
                 .setTitle("Kelola Profil (${list.size})")
 
             if (list.isEmpty()) {
-                builder.setMessage("Belum ada akun server tersimpan. Tekan "+ Simpan" untuk menambahkan konfigurasi di form.")
+                builder.setMessage("Belum ada akun server tersimpan. Tekan \"+ Simpan\" untuk menambahkan konfigurasi di form.")
             } else {
                 val adapter = object : android.widget.ArrayAdapter<SavedProfile>(
                     ctx,
