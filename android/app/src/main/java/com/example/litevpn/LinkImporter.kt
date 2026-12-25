@@ -121,9 +121,24 @@ object LinkImporter {
                             if (decoded.contains("&") || !decoded.contains("\n")) parseQuery(decoded, state)
                             parseKeyValueLines(decoded, state)
                         }
-                        !body.contains("/") && body.contains(".") -> {
-                            applyField("domain", body.substringBefore(":"), state)
-                        }
+                        !body.contains("@") -> {
+    val left = safeDecode(body.substringBefore("@")).trim()
+    val right = safeDecode(body.substringAfter("@")).trim().substringBefore("/").substringBefore(":")
+    if (hex64.matches(left)) {
+        applyField("pubkey", left, state)
+        if (right.contains(".")) applyField("domain", right, state)
+    } else if (hex64.matches(right)) {
+        applyField("pubkey", right, state)
+        if (left.contains(".")) applyField("domain", left.substringBefore("/").substringBefore(":"), state)
+    } else {
+        val host = right.ifBlank { left.substringBefore("/") }
+        if (host.contains(".")) applyField("domain", host, state)
+    }
+}
+body.contains(".") -> {
+    val host = safeDecode(body).trim().substringBefore("/").substringBefore(":")
+    applyField("domain", host, state)
+}
                     }
                 }
                 if (query.isNotBlank()) parseQuery(query, state)

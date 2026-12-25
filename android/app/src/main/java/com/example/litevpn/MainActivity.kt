@@ -1098,6 +1098,14 @@ class MainActivity : Activity() {
             listWrap.addView(card)
         }
 
+        addSection("Konfigurasi")
+        addItem(
+            title = "Export / Bagikan Config",
+            desc = "Salin link dnstt://, vless://, Base64, atau bagikan JSON",
+            accentHex = "#10B981",
+            titleHex = "#34D399"
+        ) { showExportDialog() }
+
         addSection("Tampilan")
         addItem(
             title = if (isDarkTheme()) "Tema: Mode Malam" else "Tema: Mode Siang",
@@ -2121,4 +2129,39 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun showExportDialog() {
+        val profile = currentProfile()
+        val options = arrayOf(
+            "Salin Link dnstt://",
+            "Salin Link vless://",
+            "Salin Base64 (Ringkas)",
+            "Bagikan JSON (WA / Telegram)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Export / Bagikan Config")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> copyText("dnstt-link", LinkExporter.toDnsttLink(profile))
+                    1 -> copyText("vless-link", LinkExporter.toVlessLink(profile))
+                    2 -> copyText("config-b64", LinkExporter.toBase64(profile))
+                    3 -> {
+                        val json = LinkExporter.toJson(profile, pretty = true)
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, json)
+                        }
+                        startActivity(Intent.createChooser(intent, "Bagikan Config JSON"))
+                    }
+                }
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun copyText(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(this, "Disalin ke clipboard!", Toast.LENGTH_SHORT).show()
+    }
 }

@@ -1,0 +1,22 @@
+# Android / Gradle
+.gradle/
+build/
+android/.gradle/
+android/app/build/
+local.properties
+*.apk
+*.aab
+
+# Signing & Secrets
+*.jks
+*.keystore
+*.pem
+*.key
+.env
+config.json
+ssh_pw.json
+
+# Log & hasil tes lokal
+*.log
+*.tsv
+test_qtypes.sh
