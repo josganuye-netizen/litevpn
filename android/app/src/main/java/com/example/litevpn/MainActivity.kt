@@ -1023,53 +1023,140 @@ class MainActivity : Activity() {
             )
         }
 
+        val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        val autoPingOn = prefs.getBoolean("auto_ping_enabled", true)
+        val autoPingSec = prefs.getInt("auto_ping_interval_sec", 30)
+        val customTimeoutSec = prefs.getInt("custom_timeout_sec", 20)
+
+        fun showAutoPingDialog() {
+            val wrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(12), dp(18), dp(4))
+            }
+            val cbAuto = CheckBox(ctx).apply {
+                text = "Aktifkan Auto Ping berkala"
+                isChecked = prefs.getBoolean("auto_ping_enabled", true)
+            }
+            val lblInt = TextView(ctx).apply {
+                text = "Interval Auto Ping (detik, 5 - 300)"
+                textSize = 12f
+                setPadding(0, dp(10), 0, dp(4))
+            }
+            val etInt = EditText(ctx).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(prefs.getInt("auto_ping_interval_sec", 30).toString())
+                setSelection(text.length)
+            }
+            wrap.addView(cbAuto)
+            wrap.addView(lblInt)
+            wrap.addView(etInt)
+            AlertDialog.Builder(ctx)
+                .setTitle("Auto Ping")
+                .setView(wrap)
+                .setNeutralButton("Ping Sekarang") { _, _ -> triggerManualPing() }
+                .setPositiveButton("Simpan") { _, _ ->
+                    val sec = etInt.text.toString().trim().toIntOrNull()?.coerceIn(5, 300) ?: 30
+                    prefs.edit()
+                        .putBoolean("auto_ping_enabled", cbAuto.isChecked)
+                        .putInt("auto_ping_interval_sec", sec)
+                        .apply()
+                    val st = if (cbAuto.isChecked) "ON (${sec}s)" else "OFF"
+                    Toast.makeText(ctx, "Auto Ping: $st", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+
+        fun showProfileManagerDialog() {
+            val items = arrayOf(
+                "Simpan Profil Saat Ini",
+                "Muat Profil Tersimpan",
+                "Tambah Profil Baru (Kosongkan Form)",
+                "Edit Profil via Impor Link"
+            )
+            AlertDialog.Builder(ctx)
+                .setTitle("Kelola Profil")
+                .setItems(items) { _, which ->
+                    when (which) {
+                        0 -> {
+                            ProfileStore.save(ctx, currentProfile())
+                            Toast.makeText(ctx, "Profil disimpan", Toast.LENGTH_SHORT).show()
+                        }
+                        1 -> {
+                            val p = ProfileStore.load(ctx)
+                            applyProfileToUi(p)
+                            val targetTab = when {
+                                p.activeMode == "xray" -> "xray"
+                                p.activeMode == "dnstt" -> "dnstt"
+                                p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
+                                else -> "dnstt"
+                            }
+                            switchTab(targetTab, persist = false)
+                            Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
+                        }
+                        2 -> {
+                            val fresh = TunnelProfile(activeMode = activeTab, darkTheme = isDarkTheme())
+                            applyProfileToUi(fresh)
+                            Toast.makeText(ctx, "Form dikosongkan untuk profil baru", Toast.LENGTH_SHORT).show()
+                        }
+                        3 -> showImportDialog()
+                    }
+                }
+                .setNegativeButton("Tutup", null)
+                .show()
+        }
+
+        fun showTimeoutDialog() {
+            val wrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(12), dp(18), dp(4))
+            }
+            val lbl = TextView(ctx).apply {
+                text = "Batas timeout koneksi / ping (detik, 3 - 120)"
+                textSize = 12f
+                setPadding(0, 0, 0, dp(4))
+            }
+            val etTo = EditText(ctx).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(prefs.getInt("custom_timeout_sec", 20).toString())
+                setSelection(text.length)
+            }
+            wrap.addView(lbl)
+            wrap.addView(etTo)
+            AlertDialog.Builder(ctx)
+                .setTitle("Timeout Kustom")
+                .setView(wrap)
+                .setPositiveButton("Simpan") { _, _ ->
+                    val sec = etTo.text.toString().trim().toIntOrNull()?.coerceIn(3, 120) ?: 20
+                    prefs.edit().putInt("custom_timeout_sec", sec).apply()
+                    Toast.makeText(ctx, "Timeout disimpan: ${sec} detik", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+
         addSection("UMUM")
         addItem(
-            "Cek Ping Tunnel",
-            "Uji HTTP 204 lewat SOCKS5 dan tampilkan latensi (ms)",
+            "Auto Ping",
+            if (autoPingOn) "Aktif (${autoPingSec}s) • ketuk untuk atur / ping manual" else "Nonaktif • ketuk untuk aktifkan / ping manual",
             accentHex = "#06B6D4"
-        ) { triggerManualPing() }
+        ) { showAutoPingDialog() }
         addItem(
             "Impor Link",
             "VLESS, Xray, DNSTT, atau JSON ke form aktif",
             accentHex = "#6366F1"
         ) { showImportDialog() }
         addItem(
-            "Simpan Profil Saat Ini",
-            "Simpan konfigurasi aktif ke penyimpanan lokal",
+            "Kelola Profil",
+            "Simpan, muat, tambah baru, atau edit profil dalam satu menu",
             accentHex = "#10B981"
-        ) {
-            ProfileStore.save(ctx, currentProfile())
-            Toast.makeText(ctx, "Profil disimpan", Toast.LENGTH_SHORT).show()
-        }
-        addItem(
-            "Muat Profil Tersimpan",
-            "Pulihkan seluruh setelan & kolom input dari profil tersimpan",
-            accentHex = "#0EA5E9"
-        ) {
-            val p = ProfileStore.load(ctx)
-            applyProfileToUi(p)
-            val targetTab = when {
-                p.activeMode == "xray" -> "xray"
-                p.activeMode == "dnstt" -> "dnstt"
-                p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
-                else -> "dnstt"
-            }
-            switchTab(targetTab, persist = false)
-            Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
-        }
+        ) { showProfileManagerDialog() }
 
         addSection("XRAY / VLESS")
         addItem(
-            "Mode Direct VLESS",
-            "Pindah ke tab XRAY dan kosongkan domain/pubkey DNSTT"
-        ) {
-            switchTab("xray")
-            etDomain.setText("")
-            etPubkey.setText("")
-            etVlessAddress.requestFocus()
-            Toast.makeText(ctx, "Mode Direct aktif", Toast.LENGTH_SHORT).show()
-        }
+            "Timeout Kustom",
+            "Batas waktu ping/koneksi saat ini: ${customTimeoutSec} detik"
+        ) { showTimeoutDialog() }
         addItem(
             "Reset Field Payload",
             "Kosongkan isi Custom Payload",
