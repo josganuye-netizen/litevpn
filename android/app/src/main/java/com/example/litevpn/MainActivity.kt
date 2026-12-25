@@ -99,30 +99,36 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val d = resources.displayMetrics.density
-        val pad = (14 * d).toInt()
+        val padH = (10 * d).toInt()
+        val padV = (8 * d).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(padH, padV, padH, padV)
         }
 
         fun label(text: String) = TextView(this).apply {
             this.text = text
-            setPadding(0, (6 * d).toInt(), 0, 0)
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding((2 * d).toInt(), (5 * d).toInt(), 0, (2 * d).toInt())
         }
 
         fun input(hint: String, value: String) = EditText(this).apply {
             this.hint = hint
             setText(value)
             isSingleLine = true
+            textSize = 12f
+            minimumHeight = 0
+            minHeight = 0
         }
 
         val saved = ProfileStore.load(this)
 
         tvStatus = TextView(this).apply {
             text = "Status: Terputus"
-            textSize = 15f
+            textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, (8 * d).toInt())
+            setPadding(0, 0, 0, (4 * d).toInt())
             setOnClickListener { triggerManualPing() }
         }
 
@@ -293,14 +299,14 @@ class MainActivity : Activity() {
 
         tvLog = TextView(this).apply {
             text = "(belum ada log)"
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#C8D6DE"))
-            val lp = (8 * d).toInt()
+            val lp = (7 * d).toInt()
             setPadding(lp, lp, lp, lp)
         }
         logScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#11161A"))
+            background = roundedCard("#0D1321", "#1E293B", 8, 1f)
             addView(tvLog, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
@@ -337,11 +343,11 @@ class MainActivity : Activity() {
             label("SNI (TLS / ServerName)"), etSni,
             label("Proxy Host (opsional, host atau host:port)"), etProxyHost,
             label("Custom Payload (Tag Cepat & Multi-Segmen)"), payloadChipScroll, etPayload,
-            label("Log Live (otomatis refresh saat layar terbuka)"),
+            label("Log Live"),
             logHeader
         ).forEach { root.addView(it, wrap) }
 
-        root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (220 * d).toInt()))
+        root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (240 * d).toInt()))
 
         val tabRow = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
@@ -376,10 +382,68 @@ class MainActivity : Activity() {
             if (mode == "dnstt") toMoveDnstt.add(child)
             else if (mode == "xray") toMoveXray.add(child)
         }
-        toMoveDnstt.forEach {
-            root.removeView(it)
-            dnsttContainer.addView(it)
+        toMoveDnstt.forEach { root.removeView(it) }
+        val dGap = dpPx(6); val usedD = mutableSetOf<View>()
+        fun takeD(v: View?): View? = if (v == null || v in usedD || v.parent != null) null else v.also { usedD.add(it) }
+        fun findD(pre: String): View? = toMoveDnstt.firstOrNull { (it as? TextView)?.let { tv -> tv !is EditText && tv.text?.toString()?.startsWith(pre) == true } == true }
+        fun wrapSp(sp: Spinner): View {
+            sp.adapter?.let { oldA ->
+                val pos = sp.selectedItemPosition.coerceAtLeast(0); val lst = sp.onItemSelectedListener
+                val items = (0 until oldA.count).map { oldA.getItem(it)?.toString() ?: "" }
+                sp.onItemSelectedListener = null
+                sp.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+                    override fun getView(i: Int, cv: View?, pr: ViewGroup): View = (super.getView(i, cv, pr) as TextView).apply {
+                        textSize = 12f; setTextColor(Color.parseColor("#F1F5F9")); maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(dpPx(8), 0, dpPx(22), 0); gravity = android.view.Gravity.CENTER_VERTICAL
+                    }
+                    override fun getDropDownView(i: Int, cv: View?, pr: ViewGroup): View = (super.getDropDownView(i, cv, pr) as TextView).apply {
+                        textSize = 12f; setTextColor(Color.parseColor("#F1F5F9"))
+                        setBackgroundColor(Color.parseColor("#111827")); setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
+                    }
+                }
+                if (sp === spQtype) ignoreQtypeSpinner = true
+                sp.setSelection(pos, false); sp.onItemSelectedListener = lst
+            }
+            sp.minimumHeight = dpPx(34); sp.setPadding(0, 0, 0, 0); sp.background = null
+            sp.setPopupBackgroundDrawable(roundedCard("#111827", "#243248", 8, 1f))
+            return android.widget.FrameLayout(this).apply {
+                background = roundedCard("#111827", "#243248", 8, 1f); minimumHeight = dpPx(34)
+                addView(sp, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(34)))
+                addView(TextView(this@MainActivity).apply {
+                    text = "▾"; textSize = 11f; setTextColor(Color.parseColor("#64748B"))
+                    isClickable = false; isFocusable = false; setPadding(0, 0, dpPx(9), 0); gravity = android.view.Gravity.CENTER_VERTICAL
+                }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL))
+            }
         }
+        fun colD(lbl: View?, fld: View?, w: Float, me: Int = 0) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w).apply { rightMargin = me }
+            val mw = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            takeD(lbl)?.let { addView(it, mw) }; fld?.let { addView(it, mw) }
+        }
+        etDomain.hint = "ns.domainmu.example"; etPubkey.hint = "64 karakter hex"
+        etManualResolver.hint = "112.215.198.248:53"; etQtype.hint = "TXT / NULL / 10"
+        takeD(findD("DNSTT Domain")?.also { (it as? TextView)?.apply { text = "Domain (NS)"; maxLines = 1 } })?.let { dnsttContainer.addView(it) }
+        takeD(etDomain)?.let { dnsttContainer.addView(it) }
+        takeD(findD("DNSTT Pubkey")?.also { (it as? TextView)?.apply { text = "Pubkey (Hex 64)"; maxLines = 1 } })?.let { dnsttContainer.addView(it) }
+        takeD(etPubkey)?.let { dnsttContainer.addView(it) }
+        val resolverRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(colD(findD("Mode Resolver")?.also { (it as? TextView)?.maxLines = 1 }, takeD(spResolverMode)?.let { wrapSp(it as Spinner) }, 1f, dGap))
+            addView(colD(findD("IP Resolver Manual")?.also { (it as? TextView)?.maxLines = 1 }, takeD(etManualResolver), 1.3f, 0))
+        }
+        dnsttContainer.addView(resolverRow)
+        dnsttContainer.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(colD(findD("DNS QType Preset")?.also { (it as? TextView)?.apply { text = "QType Preset"; maxLines = 1 } }, takeD(spQtype)?.let { wrapSp(it as Spinner) }, 1f, dGap))
+            addView(colD(findD("Custom QType")?.also { (it as? TextView)?.apply { text = "Custom QType"; maxLines = 1 } }, takeD(etQtype), 1.3f, 0))
+        })
+        takeD(findD("Preset RAM")?.also { (it as? TextView)?.maxLines = 1 })?.let { dnsttContainer.addView(it) }
+        takeD(spPreset)?.let { dnsttContainer.addView(wrapSp(it as Spinner), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        toMoveDnstt.forEach { takeD(it)?.let { rem -> dnsttContainer.addView(rem) } }
         toMoveXray.forEach { root.removeView(it) }
         val usedXray = mutableSetOf<View>()
         fun takeView(v: View?): View? {
@@ -417,42 +481,40 @@ class MainActivity : Activity() {
         takeView(findXrayText("DIRECT VLESS"))
         takeView(findXrayText("Pakai Mode Direct"))
 
-        // Baris 1: VLESS Address / Host + Port sejajar
-        val addrPortRow = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+        val colGap = dpPx(6)
+        etVlessAddress.hint = "domain / IP"; etVlessPort.hint = "443"
+        etWsHost.hint = "domain host"; etWsPath.hint = "/ws"; etSni.hint = "otomatis"
+        fun mkRow() = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val lblAddr = findXrayText("VLESS Address")?.also {
-            (it as? android.widget.TextView)?.apply {
-                text = "VLESS Address / Host"
-                maxLines = 1
-            }
+        val lblAddr = findXrayText("VLESS Address")?.also { (it as? TextView)?.apply { text = "Address / Host"; maxLines = 1 } }
+        val lblPort = findXrayText("VLESS Port")?.also { (it as? TextView)?.apply { text = "Port"; maxLines = 1 } }
+        xrayContainer.addView(mkRow().apply {
+            addView(makeCol(lblAddr, etVlessAddress, 2.6f, colGap))
+            addView(makeCol(lblPort, etVlessPort, 0.9f, 0))
+        })
+        addPair(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "UUID" }, etUuid)
+        val lblWsHost = findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "WS Host"; maxLines = 1 } }
+        val lblWsPath = findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "WS Path"; maxLines = 1 } }
+        xrayContainer.addView(mkRow().apply {
+            addView(makeCol(lblWsHost, etWsHost, 1.6f, colGap))
+            addView(makeCol(lblWsPath, etWsPath, 1f, 0))
+        })
+        val lblSni = findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } }
+        val tlsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = dpPx(34)
+            background = roundedCard("#111827", "#243248", 8, 1f)
+            setPadding(dpPx(6), 0, dpPx(6), 0)
+            setOnClickListener { cbTls.isChecked = !cbTls.isChecked }
+            takeView(findTlsRow())?.let { v -> if (v is CheckBox) { v.text = "TLS"; v.textSize = 11.5f }; addView(v) }
         }
-        val lblPort = findXrayText("VLESS Port")?.also {
-            (it as? android.widget.TextView)?.apply {
-                text = "Port"
-                maxLines = 1
-            }
-        }
-        val colGap = (8 * resources.displayMetrics.density).toInt()
-        addrPortRow.addView(makeCol(lblAddr, etVlessAddress, 2.4f, colGap))
-        addrPortRow.addView(makeCol(lblPort, etVlessPort, 1f, 0))
-        xrayContainer.addView(addrPortRow)
-
-        // Baris 2-5: UUID, WS Path, WS Host (tanpa duplikat SNI), SNI
-        addPair(findXrayText("VLESS UUID"), etUuid)
-        addPair(findXrayText("WS Path"), etWsPath)
-        val lblWsHost = findXrayText("WS Host")?.also {
-            (it as? android.widget.TextView)?.text = "WS Host"
-        }
-        addPair(lblWsHost, etWsHost)
-        addPair(findXrayText("SNI (TLS"), etSni)
-
-        // Baris 6: Toggle TLS
-        takeView(findTlsRow())?.let { xrayContainer.addView(it) }
+        xrayContainer.addView(mkRow().apply {
+            addView(makeCol(lblSni, etSni, 2.2f, colGap))
+            addView(makeCol(label("WSS").apply { maxLines = 1 }, tlsBox, 0.9f, 0))
+        })
 
         // Baris 7: Kartu minimalis Payload & Proxy (ketuk untuk edit)
         takeView(findXrayText("Proxy Host"))
@@ -1048,32 +1110,32 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dpPx(10)
-                bottomMargin = dpPx(6)
+                topMargin = dpPx(6)
+                bottomMargin = dpPx(4)
             }
         }
 
         fun makeCard(title: String, marginLeftDp: Int, marginRightDp: Int, onClick: () -> Unit): Pair<LinearLayout, TextView> {
             val tvTitle = TextView(this).apply {
                 text = title
-                textSize = 13.5f
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#F1F5F9"))
                 maxLines = 1
             }
             val tvSub = TextView(this).apply {
                 text = "OFF"
-                textSize = 11.5f
+                textSize = 10.5f
                 setTextColor(Color.parseColor("#64748B"))
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(0, dpPx(2), 0, 0)
+                setPadding(0, dpPx(1), 0, 0)
             }
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                minimumHeight = dpPx(58)
-                setPadding(dpPx(14), dpPx(10), dpPx(14), dpPx(10))
+                minimumHeight = dpPx(44)
+                setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
                 isClickable = true
                 isFocusable = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -1091,11 +1153,11 @@ class MainActivity : Activity() {
             return box to tvSub
         }
 
-        val (pCard, pSub) = makeCard("Payload", 0, 5) { showPayloadDialog() }
+        val (pCard, pSub) = makeCard("Payload", 0, 3) { showPayloadDialog() }
         cardPayload = pCard
         tvPayloadSub = pSub
 
-        val (xCard, xSub) = makeCard("Proxy", 5, 0) { showProxyDialog() }
+        val (xCard, xSub) = makeCard("Proxy", 3, 0) { showProxyDialog() }
         cardProxy = xCard
         tvProxySub = xSub
 
@@ -1134,9 +1196,9 @@ class MainActivity : Activity() {
             }
         }
         cardPayload.background = if (payloadOn) {
-            roundedCard("#17223B", "#6366F1", 12, 1.5f)
+            roundedCard("#17223B", "#6366F1", 10, 1.25f)
         } else {
-            roundedCard("#111827", "#273449", 12, 1f)
+            roundedCard("#111827", "#243248", 10, 1f)
         }
         (cardPayload.getChildAt(0) as? TextView)?.setTextColor(
             Color.parseColor(if (payloadOn) "#F8FAFC" else "#CBD5E1")
@@ -1147,9 +1209,9 @@ class MainActivity : Activity() {
         val proxyHost = etProxyHost.text.toString().trim()
         val proxyOn = proxyHost.isNotEmpty()
         cardProxy.background = if (proxyOn) {
-            roundedCard("#17223B", "#6366F1", 12, 1.5f)
+            roundedCard("#17223B", "#6366F1", 10, 1.25f)
         } else {
-            roundedCard("#111827", "#273449", 12, 1f)
+            roundedCard("#111827", "#243248", 10, 1f)
         }
         (cardProxy.getChildAt(0) as? TextView)?.setTextColor(
             Color.parseColor(if (proxyOn) "#F8FAFC" else "#CBD5E1")
@@ -1414,75 +1476,74 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.parseColor("#080C18")
         window.navigationBarColor = Color.parseColor("#080C18")
 
-        fun rounded(color: Int, stroke: Int = 0, radius: Float = 18f) = GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = radius
-            if (stroke != 0) setStroke(2, stroke)
+        fun rounded(color: Int, stroke: Int = 0, radius: Float = dpPx(8).toFloat()) = GradientDrawable().apply {
+            setColor(color); cornerRadius = radius
+            if (stroke != 0) setStroke(dpPx(1).coerceAtLeast(1), stroke)
         }
-
         fun styleTree(v: android.view.View) {
             when (v) {
+                is CheckBox -> {
+                    v.isAllCaps = false; v.textSize = 11.5f; v.setTextColor(Color.parseColor("#E2E8F0"))
+                    v.setPadding(dpPx(2), 0, dpPx(2), 0); v.minimumHeight = 0; v.minHeight = 0
+                }
                 is android.widget.Button -> {
                     val t = v.text.toString().uppercase()
-                    val lp = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-                    v.minimumWidth = 0
-                    v.minWidth = 0
-                    v.minimumHeight = 0
-                    v.minHeight = 0
-                    v.elevation = 2f
+                    val lp = v.layoutParams as? ViewGroup.MarginLayoutParams
+                    v.minimumWidth = 0; v.minWidth = 0; v.minimumHeight = 0; v.minHeight = 0; v.elevation = 0f
                     when (v.tag) {
                         "chip" -> {
-                            v.isAllCaps = false
-                            v.textSize = 10.5f
-                            v.setPadding(18, 8, 18, 8)
+                            v.isAllCaps = false; v.textSize = 10.5f; v.setPadding(dpPx(8), dpPx(4), dpPx(8), dpPx(4))
                             v.setTextColor(Color.parseColor("#E0F2FE"))
                             v.background = when {
-                                "TEMPLATE" in t -> rounded(Color.parseColor("#0C4A6E"), Color.parseColor("#38BDF8"), 14f)
-                                t == "HAPUS" -> rounded(Color.parseColor("#450A0A"), Color.parseColor("#F87171"), 14f)
-                                else -> rounded(Color.parseColor("#172554"), Color.parseColor("#0EA5E9"), 14f)
+                                "TEMPLATE" in t -> rounded(Color.parseColor("#0C4A6E"), Color.parseColor("#38BDF8"), dpPx(7).toFloat())
+                                t == "HAPUS" -> rounded(Color.parseColor("#450A0A"), Color.parseColor("#F87171"), dpPx(7).toFloat())
+                                else -> rounded(Color.parseColor("#172554"), Color.parseColor("#0EA5E9"), dpPx(7).toFloat())
                             }
-                            lp?.setMargins(0, 4, 8, 6)
+                            lp?.setMargins(0, dpPx(2), dpPx(4), dpPx(3))
                         }
                         "settings_btn" -> {
-                            v.isAllCaps = false
-                            v.textSize = 16f
-                            v.setPadding(0, 12, 0, 12)
+                            v.isAllCaps = false; v.textSize = 14f; v.setPadding(0, dpPx(6), 0, dpPx(6))
                             v.setTextColor(Color.parseColor("#E2E8F0"))
-                            v.background = rounded(Color.parseColor("#1E293B"), strokeColor, 18f)
-                            lp?.setMargins(6, 6, 4, 6)
+                            v.background = rounded(Color.parseColor("#151D30"), Color.parseColor("#243248"), dpPx(8).toFloat())
+                            lp?.setMargins(dpPx(3), dpPx(2), 0, dpPx(2))
+                        }
+                        "tab_dnstt", "tab_xray" -> {
+                            val act = (v.tag == "tab_dnstt" && activeTab == "dnstt") || (v.tag == "tab_xray" && activeTab == "xray")
+                            v.isAllCaps = false; v.textSize = 11f
+                            v.typeface = if (act) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                            v.setPadding(dpPx(6), dpPx(6), dpPx(6), dpPx(6))
+                            v.setTextColor(Color.parseColor(if (act) "#F8FAFC" else "#64748B"))
+                            v.background = rounded(Color.parseColor(if (act) "#17223B" else "#0F172A"), Color.parseColor(if (act) "#6366F1" else "#1E293B"), dpPx(8).toFloat())
+                            lp?.setMargins(if (v.tag == "tab_dnstt") 0 else dpPx(3), dpPx(2), if (v.tag == "tab_dnstt") dpPx(3) else 0, dpPx(3))
                         }
                         "mode_btn" -> {
-                            v.isAllCaps = false
-                            v.textSize = 12f
-                            v.setPadding(20, 12, 20, 12)
+                            v.isAllCaps = false; v.textSize = 11.5f; v.setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
                             v.setTextColor(Color.WHITE)
-                            v.background = rounded(Color.parseColor("#0284C7"), Color.parseColor("#38BDF8"), 16f)
-                            lp?.setMargins(0, 6, 0, 8)
+                            v.background = rounded(Color.parseColor("#0284C7"), Color.parseColor("#38BDF8"), dpPx(8).toFloat())
+                            lp?.setMargins(0, dpPx(3), 0, dpPx(4))
                         }
                         else -> {
-                            v.isAllCaps = false
-                            v.textSize = 12f
-                            v.setPadding(18, 12, 18, 12)
-                            v.setTextColor(Color.WHITE)
+                            val logB = "REFRESH" in t || "SALIN" in t || "HAPUS" in t
+                            v.isAllCaps = false; v.textSize = if (logB) 10.5f else 11.5f
+                            v.setPadding(dpPx(6), dpPx(if (logB) 5 else 6), dpPx(6), dpPx(if (logB) 5 else 6))
+                            v.setTextColor(Color.parseColor(if (logB) "#CBD5E1" else "#FFFFFF"))
                             v.background = when {
-                                "START" in t -> rounded(startColor, Color.parseColor("#34D399"), 18f)
-                                "STOP" in t -> rounded(stopColor, Color.parseColor("#F87171"), 18f)
-                                "IMPOR" in t || "IMPORT" in t -> rounded(importColor, Color.parseColor("#818CF8"), 18f)
-                                else -> rounded(Color.parseColor("#1E293B"), strokeColor, 14f)
+                                "START" in t -> rounded(startColor, Color.parseColor("#34D399"), dpPx(8).toFloat())
+                                "STOP" in t -> rounded(stopColor, Color.parseColor("#F87171"), dpPx(8).toFloat())
+                                "IMPOR" in t || "IMPORT" in t -> rounded(importColor, Color.parseColor("#818CF8"), dpPx(8).toFloat())
+                                else -> rounded(Color.parseColor("#111827"), Color.parseColor("#243248"), dpPx(7).toFloat())
                             }
-                            lp?.setMargins(5, 6, 5, 6)
+                            lp?.setMargins(if ("START" in t || "REFRESH" in t) 0 else dpPx(3), dpPx(2), if ("HAPUS" in t) 0 else dpPx(3), dpPx(if (logB) 4 else 2))
                         }
                     }
                     if (lp != null) v.layoutParams = lp
                 }
                 is EditText -> {
-                    v.background = rounded(cardColor, strokeColor, 16f)
-                    v.setTextColor(Color.parseColor("#F1F5F9"))
-                    v.setHintTextColor(Color.parseColor("#64748B"))
-                    v.setPadding(24, 18, 24, 18)
-                }
-                is CheckBox -> {
-                    v.setTextColor(Color.parseColor("#E2E8F0"))
+                    v.background = rounded(Color.parseColor("#111827"), Color.parseColor("#243248"), dpPx(8).toFloat())
+                    v.setTextColor(Color.parseColor("#F1F5F9")); v.setHintTextColor(Color.parseColor("#475569"))
+                    v.textSize = 12f; v.minimumHeight = dpPx(34); v.minHeight = dpPx(34)
+                    if ((v.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) v.gravity = android.view.Gravity.CENTER_VERTICAL
+                    v.setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
                 }
                 is android.widget.TextView -> {
                     val t = v.text.toString()
