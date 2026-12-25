@@ -67,6 +67,9 @@ class MainActivity : Activity() {
     private lateinit var dnsttContainer: android.widget.LinearLayout
     private lateinit var xrayContainer: android.widget.LinearLayout
     private lateinit var cbTls: CheckBox
+    private lateinit var tlsBox: LinearLayout
+    private lateinit var tvTlsPill: TextView
+    private lateinit var sharedVlessContainer: LinearLayout
     private lateinit var tvStatus: TextView
     private lateinit var tvLog: TextView
     private lateinit var logScroll: ScrollView
@@ -494,24 +497,47 @@ class MainActivity : Activity() {
             addView(makeCol(lblAddr, etVlessAddress, 2.6f, colGap))
             addView(makeCol(lblPort, etVlessPort, 0.9f, 0))
         })
-        addPair(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "UUID" }, etUuid)
-        val lblWsHost = findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "WS Host"; maxLines = 1 } }
-        val lblWsPath = findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "WS Path"; maxLines = 1 } }
-        xrayContainer.addView(mkRow().apply {
-            addView(makeCol(lblWsHost, etWsHost, 1.6f, colGap))
-            addView(makeCol(lblWsPath, etWsPath, 1f, 0))
-        })
-        val lblSni = findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } }
-        val tlsBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            minimumHeight = dpPx(34)
-            background = roundedCard("#111827", "#243248", 8, 1f)
-            gravity = android.view.Gravity.CENTER
-            setPadding(dpPx(4), 0, dpPx(4), 0)
-            setOnClickListener { cbTls.isChecked = !cbTls.isChecked }
-            takeView(findTlsRow())?.let { v -> if (v is CheckBox) { v.text = "TLS"; v.textSize = 11.5f; v.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) }; addView(v) }
+        sharedVlessContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label("VLESS Backend (sinkron Xray & DNSTT)").apply {
+                tag = "shared_hdr"
+                maxLines = 1
+                setPadding(dpPx(2), dpPx(8), 0, dpPx(1))
+            })
+            takeView(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "UUID" })?.let { addView(it) }
+            takeView(etUuid)?.let { addView(it) }
+            val lblWsHost = findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "WS Host"; maxLines = 1 } }
+            val lblWsPath = findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "WS Path"; maxLines = 1 } }
+            addView(mkRow().apply {
+                addView(makeCol(lblWsHost, etWsHost, 1.6f, colGap))
+                addView(makeCol(lblWsPath, etWsPath, 1f, 0))
+            })
         }
+        val lblSni = findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } }
+        tlsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            minimumHeight = dpPx(34)
+            setPadding(dpPx(4), 0, dpPx(4), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                cbTls.isChecked = !cbTls.isChecked
+                updateTlsBoxUi()
+            }
+            takeView(findTlsRow())?.let { v ->
+                v.visibility = View.GONE
+                addView(v)
+            }
+            tvTlsPill = TextView(this@MainActivity).apply {
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = android.view.Gravity.CENTER
+                maxLines = 1
+            }
+            addView(tvTlsPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        updateTlsBoxUi()
         xrayContainer.addView(mkRow().apply {
             addView(makeCol(lblSni, etSni, 2.2f, colGap))
             addView(makeCol(label("WSS").apply { maxLines = 1 }, tlsBox, 0.9f, 0))
@@ -535,10 +561,16 @@ class MainActivity : Activity() {
         root.addView(tabRow, insertAt)
         root.addView(dnsttContainer, insertAt + 1)
         root.addView(xrayContainer, insertAt + 2)
+        root.addView(sharedVlessContainer, insertAt + 3)
 
-        // Default tab mengikuti profil tersimpan
-        val initialTab = if (saved.domain.isBlank() && saved.vlessAddress.isNotBlank()) "xray" else "dnstt"
-        switchTab(initialTab)
+        // Default tab mengikuti mode terakhir yang tersimpan
+        val initialTab = when {
+            saved.activeMode == "xray" -> "xray"
+            saved.activeMode == "dnstt" -> "dnstt"
+            saved.domain.isBlank() && saved.vlessAddress.isNotBlank() -> "xray"
+            else -> "dnstt"
+        }
+        switchTab(initialTab, persist = false)
 
         setContentView(ScrollView(this).apply { addView(root) })
         applyModTheme()
@@ -588,6 +620,7 @@ class MainActivity : Activity() {
         etWsPath.setText(p.wsPath)
         etWsHost.setText(p.wsHost)
         cbTls.isChecked = p.tls
+        updateTlsBoxUi()
         etVlessAddress.setText(p.vlessAddress)
         etVlessPort.setText(p.vlessPort.toString())
         etSni.setText(p.sni)
@@ -597,29 +630,54 @@ class MainActivity : Activity() {
     }
 
     private fun showImportDialog() {
+        val dlgWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(16), dpPx(8), dpPx(16), 0)
+        }
         val inputBox = EditText(this).apply {
             hint = "Tempel link maxdns://, vless://, dnstt://, JSON, atau teks bot..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 5
             maxLines = 10
         }
+        val cbClearOld = CheckBox(this).apply {
+            text = "Kosongkan field lama sebelum impor"
+            isChecked = false
+            textSize = 12f
+        }
+        dlgWrap.addView(inputBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dlgWrap.addView(cbClearOld, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpPx(6) })
         val dialog = AlertDialog.Builder(this)
             .setTitle("Impor Link / Konfigurasi")
-            .setView(inputBox)
+            .setView(dlgWrap)
             .setNeutralButton("Tempel", null)
             .setPositiveButton("Impor") { _, _ ->
                 val raw = inputBox.text.toString()
-                val res = LinkImporter.importText(raw, currentProfile())
+                val baseProfile = if (cbClearOld.isChecked) {
+                    TunnelProfile(activeMode = activeTab, darkTheme = isDarkTheme())
+                } else {
+                    currentProfile()
+                }
+                val res = LinkImporter.importText(raw, baseProfile)
                 if (res.error != null) {
                     LogStore.append(this, "IMPORT", "Gagal: ${res.error}")
                     Toast.makeText(this, res.error, Toast.LENGTH_LONG).show()
                 } else {
-                    applyProfileToUi(res.profile)
-                    ProfileStore.save(this, res.profile)
-                    if (res.detectedFormat == "vless" || (res.profile.domain.isBlank() && res.profile.vlessAddress.isNotBlank())) {
-                        switchTab("xray")
+                    val hasDnstt = res.appliedFields.any { it in setOf("domain", "pubkey", "resolver", "qtype") }
+                    val hasVless = res.appliedFields.any { it in setOf("vless_address", "vless_port", "sni", "payload") }
+                    val fmt = res.detectedFormat.lowercase(Locale.ROOT)
+                    val targetTab = when {
+                        hasDnstt && !hasVless -> "dnstt"
+                        hasVless && !hasDnstt -> "xray"
+                        "vless" in fmt && "dnstt" !in fmt && "maxdns" !in fmt && "slowdns" !in fmt -> "xray"
+                        "dnstt" in fmt || "maxdns" in fmt || "slowdns" in fmt -> "dnstt"
+                        else -> activeTab
                     }
-                    val msg = "Diimpor (${res.detectedFormat}): ${res.appliedFields.joinToString(", ")}"
+                    val finalProfile = res.profile.copy(activeMode = targetTab, darkTheme = isDarkTheme())
+                    applyProfileToUi(finalProfile)
+                    ProfileStore.save(this, finalProfile)
+                    switchTab(targetTab)
+                    val msg = "Diimpor (${res.detectedFormat}) -> tab ${targetTab.uppercase(Locale.ROOT)}: ${res.appliedFields.joinToString(", ")}"
                     LogStore.append(this, "IMPORT", msg)
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
@@ -682,10 +740,10 @@ class MainActivity : Activity() {
     private fun currentProfile(): TunnelProfile = TunnelProfile(
         domain = etDomain.text.toString().trim(),
         pubkeyHex = etPubkey.text.toString().trim(),
-        resolverMode = resolverModes[spResolverMode.selectedItemPosition],
+        resolverMode = resolverModes[spResolverMode.selectedItemPosition.coerceIn(0, resolverModes.lastIndex)],
         manualResolver = etManualResolver.text.toString().trim(),
         qtype = etQtype.text.toString().trim().uppercase(Locale.ROOT).ifEmpty { "TXT" },
-        preset = presets[spPreset.selectedItemPosition],
+        preset = presets[spPreset.selectedItemPosition.coerceIn(0, presets.lastIndex)],
         uuid = etUuid.text.toString().trim(),
         wsPath = etWsPath.text.toString().trim(),
         wsHost = etWsHost.text.toString().trim(),
@@ -694,7 +752,9 @@ class MainActivity : Activity() {
         vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
         sni = etSni.text.toString().trim(),
         payload = etPayload.text.toString(),
-        proxyHost = etProxyHost.text.toString().trim()
+        proxyHost = etProxyHost.text.toString().trim(),
+        darkTheme = isDarkTheme(),
+        activeMode = activeTab
     )
 
     private fun onStartClicked() {
@@ -779,7 +839,7 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_UUID, p.uuid)
             .putExtra(LiteVpnService.EXTRA_WS_PATH, p.wsPath)
             .putExtra(LiteVpnService.EXTRA_WS_HOST, p.wsHost)
-            .putExtra(LiteVpnService.EXTRA_TLS, p.tls)
+            .putExtra(LiteVpnService.EXTRA_TLS, if (activeTab == "xray") p.tls else false)
             .putExtra(LiteVpnService.EXTRA_VLESS_ADDRESS, p.vlessAddress)
             .putExtra(LiteVpnService.EXTRA_VLESS_PORT, p.vlessPort)
             .putExtra(LiteVpnService.EXTRA_SNI, p.sni)
@@ -989,6 +1049,13 @@ class MainActivity : Activity() {
         ) {
             val p = ProfileStore.load(ctx)
             applyProfileToUi(p)
+            val targetTab = when {
+                p.activeMode == "xray" -> "xray"
+                p.activeMode == "dnstt" -> "dnstt"
+                p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
+                else -> "dnstt"
+            }
+            switchTab(targetTab, persist = false)
             Toast.makeText(ctx, "Profil dimuat", Toast.LENGTH_SHORT).show()
         }
 
@@ -1031,6 +1098,7 @@ class MainActivity : Activity() {
             etPayload.setText("")
             updatePayloadProxyCards()
             cbTls.isChecked = false
+            updateTlsBoxUi()
             Toast.makeText(ctx, "Input Xray / VLESS dibersihkan", Toast.LENGTH_SHORT).show()
         }
 
@@ -1470,13 +1538,40 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun switchTab(tab: String) {
-        activeTab = tab
+    private fun switchTab(tab: String, persist: Boolean = true) {
+        activeTab = if (tab == "xray") "xray" else "dnstt"
+        if (persist) {
+            getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit()
+                .putString("active_mode", activeTab)
+                .apply()
+        }
         if (::dnsttContainer.isInitialized && ::xrayContainer.isInitialized) {
-            dnsttContainer.visibility = if (tab == "dnstt") View.VISIBLE else View.GONE
-            xrayContainer.visibility = if (tab == "xray") View.VISIBLE else View.GONE
+            dnsttContainer.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
+            xrayContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
         }
         applyModTheme()
+    }
+
+    private fun updateTlsBoxUi() {
+        if (!::tlsBox.isInitialized || !::tvTlsPill.isInitialized) return
+        val on = cbTls.isChecked
+        val dark = isDarkTheme()
+        tlsBox.background = when {
+            on && dark -> roundedCard("#17223B", "#6366F1", 8, 1.25f)
+            on && !dark -> roundedCard("#E0E7FF", "#6366F1", 8, 1.25f)
+            dark -> roundedCard("#111827", "#243248", 8, 1f)
+            else -> roundedCard("#FFFFFF", "#CBD5E1", 8, 1f)
+        }
+        tvTlsPill.text = if (on) "TLS ON" else "TLS OFF"
+        tvTlsPill.setTextColor(
+            Color.parseColor(
+                when {
+                    on && dark -> "#A5B4FC"
+                    on && !dark -> "#3730A3"
+                    else -> "#64748B"
+                }
+            )
+        )
     }
 
     private fun isDarkTheme(): Boolean =
@@ -1602,6 +1697,9 @@ class MainActivity : Activity() {
                                 }
                             )
                         }
+                        v.tag == "shared_hdr" -> {
+                            v.setTextColor(accentText)
+                        }
                         t == "JOOS LITE VPN" -> {
                             v.setTextColor(accentText)
                         }
@@ -1612,6 +1710,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        updateTlsBoxUi()
         window.decorView.post { styleTree(window.decorView) }
     }
 

@@ -24,7 +24,8 @@ data class TunnelProfile(
     val autoPingIntervalSec: Int = 15,
     val autoPingHost: String = "cp.cloudflare.com",
     val reconnectDelaySec: Int = 3,
-    val darkTheme: Boolean = true
+    val darkTheme: Boolean = true,
+    val activeMode: String = "dnstt"
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -53,7 +54,7 @@ data class TunnelProfile(
             .put("ws_path", safePath)
             .put("ws_host", wsHost.trim())
             .put("sni", sni.trim())
-            .put("tls", tls)
+            .put("tls", if (isDirect) tls else false)
             .put("payload", payload)
             .put("proxy_host", proxyHost.trim())
 
@@ -91,7 +92,8 @@ object ProfileStore {
             autoPingIntervalSec = sp.getInt("auto_ping_interval", 15).coerceIn(5, 300),
             autoPingHost = (sp.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
             reconnectDelaySec = sp.getInt("reconnect_delay", 3).coerceIn(1, 30),
-            darkTheme = sp.getBoolean("dark_theme", true)
+            darkTheme = sp.getBoolean("dark_theme", true),
+            activeMode = sp.getString("active_mode", "") ?: ""
         )
     }
 
@@ -117,6 +119,7 @@ object ProfileStore {
             .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
             .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
             .putBoolean("dark_theme", p.darkTheme)
+            .putString("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
             .apply()
     }
 }

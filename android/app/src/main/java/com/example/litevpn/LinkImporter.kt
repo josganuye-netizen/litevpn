@@ -17,6 +17,21 @@ object LinkImporter {
     private val uuidRe = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val hex32 = Regex("^[0-9a-fA-F]{32}$")
     private val ipv4Re = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d{1,5})?$")
+    private val hostPortRe = Regex("^(\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]+):(\\d{1,5})$")
+
+    private fun normalizeResolverWithPort(raw: String): String? {
+        val t = raw.trim()
+        if (t.isEmpty() || t.contains(" ")) return null
+        val m = hostPortRe.matchEntire(t)
+        if (m != null) {
+            val host = m.groupValues[1]
+            val port = m.groupValues[2].toIntOrNull()
+            if (port != null && port in 1..65535) return "$host:$port"
+            return null
+        }
+        val clean = ResolverManager.cleanHost(t)
+        return if (ipv4Re.matches(clean) || (clean.contains(".") && !clean.contains(" ")) || clean.count { it == ':' } > 1) clean else null
+    }
     private val uriRe = Regex("(?i)(?:maxdns|vless|dnstt|slowdns)://[^\\s\"'<>]+")
     val knownQtypes = setOf("A", "NS", "CNAME", "SOA", "NULL", "PTR", "MX", "TXT", "AAAA", "SRV", "SVCB", "HTTPS", "ANY", "CAA")
 
@@ -134,6 +149,7 @@ object LinkImporter {
                 applyField("path", path, state)
             } else {
                 state.p = state.p.copy(wsPath = "/")
+                state.applied.add("ws_path")
             }
 
             val wsHost = uri.getQueryParameter("host")?.trim().orEmpty()
@@ -231,16 +247,16 @@ object LinkImporter {
                     state.applied.add("domain")
                 }
             }
-            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "dnsttkey", "dnsttpubkey", "slowdnskey" -> {
+            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "serverpubkey", "dnsttkey", "dnsttpubkey", "slowdnskey", "key", "dnskey" -> {
                 if (hex64.matches(valTrim)) {
                     state.p = state.p.copy(pubkeyHex = valTrim.lowercase(Locale.ROOT))
                     state.applied.add("pubkey")
                 }
             }
-            "resolver", "dnsserver", "dnsip", "nameserverip", "udp", "udpdns", "resolverip" -> {
-                val clean = ResolverManager.cleanHost(valTrim)
-                if (ipv4Re.matches(clean) || (clean.contains(".") && !clean.contains(" "))) {
-                    state.p = state.p.copy(manualResolver = clean, resolverMode = "manual")
+            "resolver", "dnsserver", "dnsip", "nameserverip", "udp", "udpdns", "resolverip", "ipresolver", "resolveraddr", "dnsaddr", "dns", "nsip" -> {
+                val normalized = normalizeResolverWithPort(valTrim)
+                if (normalized != null) {
+                    state.p = state.p.copy(manualResolver = normalized, resolverMode = "manual")
                     state.applied.add("resolver")
                 }
             }
@@ -270,15 +286,22 @@ object LinkImporter {
                 state.p = state.p.copy(wsPath = p)
                 state.applied.add("ws_path")
             }
-            "vlessaddress" -> {
+            "vlessaddress", "address", "addr", "server", "serveraddress", "serverhost", "vlesshost" -> {
                 if (!valTrim.contains(" ")) {
                     state.p = state.p.copy(vlessAddress = valTrim.trim('[', ']'))
                     state.applied.add("vless_address")
                 }
             }
-            "vlessport" -> {
+            "vlessport", "serverport", "wsport" -> {
                 val port = valTrim.toIntOrNull()
                 if (port != null && port in 1..65535) {
+                    state.p = state.p.copy(vlessPort = port)
+                    state.applied.add("vless_port")
+                }
+            }
+            "port" -> {
+                val port = valTrim.toIntOrNull()
+                if (port != null && port in 1..65535 && port != 53) {
                     state.p = state.p.copy(vlessPort = port)
                     state.applied.add("vless_port")
                 }
