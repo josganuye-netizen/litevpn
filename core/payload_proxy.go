@@ -119,7 +119,22 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 	var remote net.Conn
 	var err error
 	if v.TLS {
-		sni := v.SNI
+		sni := strings.TrimSpace(v.SNI)
+		if len(sni) >= 8 && strings.EqualFold(sni[:8], "onering:") {
+			parts := strings.Split(sni[8:], ":")
+			realHost := strings.Trim(strings.TrimSpace(parts[0]), "[]")
+			var bugHost string
+			if len(parts) > 1 {
+				bugHost = strings.Trim(strings.TrimSpace(parts[1]), "[]")
+			}
+			if realHost != "" {
+				sni = realHost
+			} else if bugHost != "" {
+				sni = bugHost
+			} else {
+				sni = ""
+			}
+		}
 		if sni == "" {
 			sni = v.WSHost
 		}

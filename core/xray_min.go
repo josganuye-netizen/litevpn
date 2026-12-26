@@ -54,6 +54,21 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 	if v.TLS {
 		security = "tls"
 		serverName := sni
+		var oneRingReal, oneRingBug string
+		if len(sni) >= 8 && strings.EqualFold(sni[:8], "onering:") {
+			parts := strings.Split(sni[8:], ":")
+			oneRingReal = strings.Trim(strings.TrimSpace(parts[0]), "[]")
+			if len(parts) > 1 {
+				oneRingBug = strings.Trim(strings.TrimSpace(parts[1]), "[]")
+			}
+			if oneRingReal != "" {
+				serverName = oneRingReal
+			} else if oneRingBug != "" {
+				serverName = oneRingBug
+			} else {
+				serverName = ""
+			}
+		}
 		if serverName == "" {
 			if wsHost != "" {
 				serverName = wsHost
@@ -84,6 +99,8 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 		addCertName(serverName)
 		addCertName(addr)
 		addCertName(wsHost)
+		addCertName(oneRingReal)
+		addCertName(oneRingBug)
 		if len(certNames) > 1 {
 			tlsSettings["verifyPeerCertByName"] = strings.Join(certNames, ",")
 		}
