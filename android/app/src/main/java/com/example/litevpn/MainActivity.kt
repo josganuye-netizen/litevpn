@@ -733,10 +733,21 @@ class MainActivity : Activity() {
                     }
                     val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
                     val syncedProfile = if (targetTab == "xray") {
+                        val isVlessUri = fmt.startsWith("vless") || raw.trim().startsWith("vless://", ignoreCase = true)
+                        fun pickXray(field: String, vlessVal: String, baseVlessVal: String, sharedVal: String, baseSharedVal: String): String = when {
+                            vlessVal != baseVlessVal -> vlessVal
+                            sharedVal != baseSharedVal -> sharedVal
+                            isVlessUri -> vlessVal.ifBlank { sharedVal }
+                            field in res.appliedFields -> sharedVal
+                            else -> vlessVal.ifBlank { sharedVal }
+                        }
                         res.profile.copy(
-                            vlessUuid = if ("uuid" in res.appliedFields || res.profile.vlessUuid.isBlank()) res.profile.uuid else res.profile.vlessUuid,
-                            vlessWsHost = if ("ws_host" in res.appliedFields || res.profile.vlessWsHost.isBlank()) res.profile.wsHost else res.profile.vlessWsHost,
-                            vlessWsPath = if ("ws_path" in res.appliedFields || res.profile.vlessWsPath.isBlank()) res.profile.wsPath else res.profile.vlessWsPath
+                            uuid = baseProfile.uuid,
+                            wsHost = baseProfile.wsHost,
+                            wsPath = baseProfile.wsPath,
+                            vlessUuid = pickXray("uuid", res.profile.vlessUuid, baseProfile.vlessUuid, res.profile.uuid, baseProfile.uuid),
+                            vlessWsHost = pickXray("ws_host", res.profile.vlessWsHost, baseProfile.vlessWsHost, res.profile.wsHost, baseProfile.wsHost),
+                            vlessWsPath = pickXray("ws_path", res.profile.vlessWsPath, baseProfile.vlessWsPath, res.profile.wsPath, baseProfile.wsPath)
                         )
                     } else {
                         res.profile
