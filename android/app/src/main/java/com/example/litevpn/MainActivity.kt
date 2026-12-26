@@ -120,7 +120,7 @@ class MainActivity : Activity() {
             this.text = text
             textSize = 10.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding((2 * d).toInt(), (5 * d).toInt(), 0, (2 * d).toInt())
+            setPadding((2 * d).toInt(), (3 * d).toInt(), 0, (1 * d).toInt())
         }
 
         fun input(hint: String, value: String) = EditText(this).apply {
@@ -502,18 +502,18 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dpPx(10); bottomMargin = dpPx(4) }
+            ).apply { topMargin = dpPx(4); bottomMargin = dpPx(2) }
             addView(TextView(this@MainActivity).apply {
                 text = title
                 if (tagName != null) tag = tagName
-                textSize = 13.5f
+                textSize = 10.5f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#6366F1"))
-                setPadding(dpPx(2), dpPx(2), 0, dpPx(4))
+                setPadding(dpPx(2), dpPx(1), 0, dpPx(2))
             })
             addView(View(this@MainActivity).apply {
                 setBackgroundColor(Color.parseColor("#6366F1"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(1))
             })
         }
         val mwFull = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -532,7 +532,7 @@ class MainActivity : Activity() {
         tlsBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER
-            minimumHeight = dpPx(36)
+            minimumHeight = dpPx(32)
             setPadding(dpPx(10), 0, dpPx(10), 0)
             isClickable = true
             isFocusable = true
@@ -2151,9 +2151,9 @@ class MainActivity : Activity() {
                 is EditText -> {
                     v.background = rounded(cardColor, strokeColor, dpPx(8).toFloat())
                     v.setTextColor(textPrimary); v.setHintTextColor(hintColor)
-                    v.textSize = 12f; v.minimumHeight = dpPx(34); v.minHeight = dpPx(34)
+                    v.textSize = 12f; v.minimumHeight = dpPx(31); v.minHeight = dpPx(31)
                     if ((v.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) v.gravity = android.view.Gravity.CENTER_VERTICAL
-                    v.setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
+                    v.setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
                 }
                 is android.widget.TextView -> {
                     val t = v.text.toString()
