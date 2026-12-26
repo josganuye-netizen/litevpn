@@ -24,7 +24,9 @@ var (
 	payloadErrCount    atomic.Int64
 	payloadLastLog     atomic.Int64
 	payloadOkLogged    atomic.Bool
-	payloadStackLogged atomic.Bool
+	payloadStackLogged  atomic.Bool
+	payloadFailStreak   atomic.Int64
+	payloadBackoffUntil atomic.Int64
 )
 
 func logPayload(msg string) {
@@ -38,11 +40,29 @@ func logPayload(msg string) {
 	}
 }
 
+func payloadRecordFail(reason string) {
+	streak := payloadFailStreak.Add(1)
+	shift := streak - 1
+	if shift > 3 {
+		shift = 3
+	}
+	delay := time.Duration(250<<shift) * time.Millisecond
+	if delay > 2*time.Second {
+		delay = 2 * time.Second
+	}
+	payloadBackoffUntil.Store(time.Now().Add(delay).UnixNano())
+	if streak == 1 || streak%5 == 0 {
+		logPayload(fmt.Sprintf("backoff %s streak=%d delay=%v", reason, streak, delay))
+	}
+}
+
 func startPayloadProxy(ctx context.Context, ln net.Listener, v VlessCfg) error {
 	payloadErrCount.Store(0)
 	payloadLastLog.Store(0)
 	payloadOkLogged.Store(false)
 	payloadStackLogged.Store(false)
+	payloadFailStreak.Store(0)
+	payloadBackoffUntil.Store(0)
 
 	targetHost, targetPort := resolveDialHostPort(v)
 	target := net.JoinHostPort(targetHost, targetPort)
@@ -85,6 +105,16 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 	}
 	_ = local.SetReadDeadline(time.Time{})
 
+	if until := payloadBackoffUntil.Load(); until > 0 {
+		if rem := time.Until(time.Unix(0, until)); rem > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(rem):
+			}
+		}
+	}
+
 	dialer := &net.Dialer{Timeout: 12 * time.Second}
 	var remote net.Conn
 	var err error
@@ -101,11 +131,15 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 			InsecureSkipVerify: true,
 			NextProtos:         []string{"http/1.1"},
 		}
-		remote, err = tls.DialWithDialer(dialer, "tcp", target, tlsCfg)
+		td := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
+		remote, err = td.DialContext(ctx, "tcp", target)
 	} else {
 		remote, err = dialer.DialContext(ctx, "tcp", target)
 	}
 	if err != nil {
+		if ctx.Err() == nil {
+			payloadRecordFail("dial")
+		}
 		logPayload(fmt.Sprintf("dial gagal ke %s (tls=%v): %v", target, v.TLS, err))
 		return
 	}
@@ -131,6 +165,9 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 			status101 = raw
 			found101 = true
 			break
+		}
+		if len(fields) >= 2 && (fields[1] == "429" || fields[1] == "502" || fields[1] == "503" || fields[1] == "504") {
+			payloadRecordFail("http-" + fields[1])
 		}
 		if !payloadOkLogged.Load() || connClose {
 			logPayload(fmt.Sprintf("non-101 dari %s -> %s (close=%v len=%d chunked=%v)", target, statusLine, connClose, contentLength, chunked))
@@ -160,6 +197,9 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 		return
 	}
 
+	if payloadFailStreak.Swap(0) > 0 {
+		payloadBackoffUntil.Store(0)
+	}
 	if payloadOkLogged.CompareAndSwap(false, true) {
 		fmt.Printf("[PAYLOAD] OK 101 Switching Protocols -> %s (tls=%v)\n", target, v.TLS)
 	}
