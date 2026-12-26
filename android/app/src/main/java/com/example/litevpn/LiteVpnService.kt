@@ -482,6 +482,53 @@ class LiteVpnService : VpnService() {
         publishStatus(msg, true)
     }
 
+    @Volatile private var lastAutoRestartAt: Long = 0L
+
+    private fun triggerAutoRestart(seq: Long) {
+        val p = activeProfile ?: return
+        worker.execute {
+            if (!canContinue(seq)) return@execute
+            LogStore.append(this@LiteVpnService, "NET", "Auto-restart core dimulai...")
+            killCore()
+            val isDirect = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val net = cm?.activeNetwork
+            val res = if (isDirect) {
+                LogStore.append(this@LiteVpnService, "NET", "Auto-restart direct ${p.vlessAddress}:${p.vlessPort}")
+                null
+            } else if (net != null) {
+                val r = ResolverManager.resolve(
+                    this@LiteVpnService,
+                    p.resolverMode,
+                    p.manualResolver,
+                    p.domain,
+                    net
+                )
+                LogStore.append(this@LiteVpnService, "NET", "Auto-restart resolver=${r.address} (${r.source})")
+                r
+            } else {
+                null
+            }
+            val (ok, err) = startCore(p, res?.address ?: "", seq)
+            if (!canContinue(seq)) {
+                killCore()
+                return@execute
+            }
+            if (ok) {
+                val warn = if (res?.privateDnsActive == true) " (Private DNS aktif)" else ""
+                val label = if (isDirect) directLabel(p) else dnsttLabel(res?.address, p, warn)
+                activeLabel = label
+                activeIsDirect = isDirect
+                val msg = "Memeriksa koneksi... (auto-restart) | $label"
+                getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(msg))
+                publishStatus(msg, true)
+                startPingThread(seq, label, isDirect, manual = false, periodic = isDirect)
+            } else {
+                handleStopRequest("Auto-restart gagal: ${err.ifEmpty { res?.address ?: "" }}")
+            }
+        }
+    }
+
     private fun startPingThread(seq: Long, label: String, isDirect: Boolean, manual: Boolean, periodic: Boolean) {
         val myGen = if (manual) pingGen.get() else pingGen.incrementAndGet()
         val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
@@ -501,6 +548,7 @@ class LiteVpnService : VpnService() {
             }
             var lastOk: Boolean? = null
             var lastLogAt = 0L
+            var failStreak = 0
             try {
                 if (!canContinue(seq)) return@Thread
                 var res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
@@ -518,6 +566,7 @@ class LiteVpnService : VpnService() {
                     LogStore.append(this, "PING", "GAGAL (${res.detail})")
                     updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
                 }
+                failStreak = if (!manual && !res.ok) 1 else 0
                 lastOk = res.ok
                 lastLogAt = System.currentTimeMillis()
             } finally {
@@ -532,16 +581,25 @@ class LiteVpnService : VpnService() {
                     if (!canContinue(seq) || pingGen.get() != myGen) return@Thread
                     val now = System.currentTimeMillis()
                     if (res.ok) {
+                        failStreak = 0
                         updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
                         run {
                             LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
                             lastLogAt = now
                         }
                     } else {
+                        failStreak += 1
                         updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
                         run {
-                            LogStore.append(this, "PING", "GAGAL (${res.detail})")
+                            LogStore.append(this, "PING", "GAGAL ${failStreak}/3 (${res.detail})")
                             lastLogAt = now
+                        }
+                        if (failStreak >= 3 && now - lastAutoRestartAt >= 30_000L) {
+                            lastAutoRestartAt = now
+                            failStreak = 0
+                            LogStore.append(this, "PING", "Gagal 3x berturut-turut, memicu auto-restart core...")
+                            triggerAutoRestart(seq)
+                            return@Thread
                         }
                     }
                     lastOk = res.ok
