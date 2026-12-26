@@ -68,13 +68,6 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 			"alpn":        []string{"http/1.1"},
 			"fingerprint": "chrome",
 		}
-		verifyHost := strings.Trim(addr, "[]")
-		if verifyHost == "" || net.ParseIP(verifyHost) != nil {
-			verifyHost = strings.Trim(wsHost, "[]")
-		}
-		if verifyHost != "" && net.ParseIP(verifyHost) == nil && !strings.EqualFold(verifyHost, serverName) {
-			tlsSettings["verifyPeerCertByName"] = verifyHost
-		}
 	}
 
 	wsSettings := map[string]any{
