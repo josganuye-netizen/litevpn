@@ -64,10 +64,10 @@ class MainActivity : Activity() {
     private var activeTab = "dnstt"
     private var activeProtocol = "vless"
     private var dnsttUuidBuf = ""
-    private var dnsttWsPathBuf = "/ws"
+    private var dnsttWsPathBuf = ""
     private var dnsttWsHostBuf = ""
     private var xrayUuidBuf = ""
-    private var xrayWsPathBuf = "/ws"
+    private var xrayWsPathBuf = ""
     private var xrayWsHostBuf = ""
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
@@ -108,6 +108,7 @@ class MainActivity : Activity() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        actionBar?.hide()
 
         val d = resources.displayMetrics.density
         val padH = (10 * d).toInt()
@@ -207,14 +208,14 @@ class MainActivity : Activity() {
         xrayWsPathBuf = saved.vlessWsPath
         xrayWsHostBuf = saved.vlessWsHost
         etUuid = input("VLESS UUID", saved.uuid)
-        etWsPath = input("WS path (mis. /ws)", saved.wsPath)
+        etWsPath = input("WS path (mis. /ws)", if (saved.wsPath == "/ws") "" else saved.wsPath)
         etWsHost = input("WS Host / SNI", saved.wsHost)
         cbTls = CheckBox(this).apply {
             text = "Aktifkan TLS (WSS)"
             isChecked = saved.tls
         }
         etVlessAddress = input("VLESS Address (Direct, kosongkan jika DNSTT)", saved.vlessAddress)
-        etVlessPort = input("VLESS Port (Direct, default 443)", saved.vlessPort.toString())
+        etVlessPort = input("VLESS Port (Direct, default 443)", if (saved.vlessPort == 443) "" else saved.vlessPort.toString())
         etSni = input("SNI (opsional, untuk Direct TLS)", saved.sni)
         etPayload = input("Custom Payload (opsional, mis. GET /ws HTTP/1.1[crlf]...)", saved.payload).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -518,8 +519,8 @@ class MainActivity : Activity() {
             })
         }
         val mwFull = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        etVlessAddress.hint = "domain / IP"; etVlessPort.hint = "443"
-        etWsHost.hint = "domain host"; etWsPath.hint = "/ws"; etSni.hint = "otomatis"
+        etVlessAddress.hint = "domain / IP"; etVlessPort.hint = "port"
+        etWsHost.hint = "domain host"; etWsPath.hint = "path"; etSni.hint = "otomatis"
 
         // Section 1: Server Settings (satu kolom rapi)
         xrayContainer.addView(makeSectionHeader("Server Settings"))
@@ -665,7 +666,7 @@ class MainActivity : Activity() {
         cbTls.isChecked = p.tls
         updateTlsBoxUi()
         etVlessAddress.setText(p.vlessAddress)
-        etVlessPort.setText(p.vlessPort.toString())
+        etVlessPort.setText(if (p.vlessAddress.isBlank() && p.vlessPort == 443) "" else p.vlessPort.toString())
         etSni.setText(p.sni)
         etPayload.setText(p.payload)
         etProxyHost.setText(p.proxyHost)
@@ -1535,9 +1536,9 @@ class MainActivity : Activity() {
                 return@addItem
             }
             etVlessAddress.setText("")
-            etVlessPort.setText("443")
+            etVlessPort.setText("")
             etUuid.setText("")
-            etWsPath.setText("/ws")
+            etWsPath.setText("")
             etWsHost.setText("")
             etSni.setText("")
             etProxyHost.setText("")
