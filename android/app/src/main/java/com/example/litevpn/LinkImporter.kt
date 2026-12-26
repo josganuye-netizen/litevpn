@@ -151,7 +151,13 @@ body.contains(".") -> {
             val uri = Uri.parse(rawUri)
             state.formats.add("vless")
             val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
-            if (userInfo.isNotBlank()) applyField("uuid", userInfo, state)
+            if (userInfo.isNotBlank()) {
+                val norm = normalizeUuid(userInfo)
+                if (norm != null) {
+                    state.p = state.p.copy(vlessUuid = norm)
+                    state.applied.add("uuid")
+                }
+            }
 
             val hostAddr = uri.host?.trim()?.trim('[', ']').orEmpty()
             if (hostAddr.isNotBlank()) applyField("vless_address", hostAddr, state)
@@ -160,18 +166,15 @@ body.contains(".") -> {
             applyField("vless_port", portVal.toString(), state)
 
             val path = uri.getQueryParameter("path")?.trim().orEmpty()
-            if (path.isNotBlank()) {
-                applyField("path", path, state)
-            } else {
-                state.p = state.p.copy(wsPath = "/")
-                state.applied.add("ws_path")
-            }
+            val normPath = if (path.isBlank()) "/" else if (path.startsWith("/")) path else "/$path"
+            state.p = state.p.copy(vlessWsPath = normPath)
+            state.applied.add("ws_path")
 
             val wsHost = uri.getQueryParameter("host")?.trim().orEmpty()
-            if (wsHost.isNotBlank()) {
-                applyField("ws_host", wsHost, state)
-            } else if (hostAddr.isNotBlank()) {
-                applyField("ws_host", hostAddr, state)
+            val targetHost = if (wsHost.isNotBlank()) wsHost else hostAddr
+            if (targetHost.isNotBlank() && !targetHost.contains(" ")) {
+                state.p = state.p.copy(vlessWsHost = targetHost)
+                state.applied.add("ws_host")
             }
 
             val sni = (uri.getQueryParameter("sni") ?: uri.getQueryParameter("servername"))?.trim().orEmpty()

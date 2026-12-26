@@ -62,6 +62,12 @@ class MainActivity : Activity() {
     private lateinit var cardProxy: LinearLayout
     private lateinit var tvProxySub: TextView
     private var activeTab = "dnstt"
+    private var dnsttUuidBuf = ""
+    private var dnsttWsPathBuf = "/ws"
+    private var dnsttWsHostBuf = ""
+    private var xrayUuidBuf = ""
+    private var xrayWsPathBuf = "/ws"
+    private var xrayWsHostBuf = ""
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
     private lateinit var dnsttContainer: android.widget.LinearLayout
@@ -192,6 +198,12 @@ class MainActivity : Activity() {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, presets)
             setSelection(presets.indexOf(saved.preset).coerceAtLeast(1))
         }
+        dnsttUuidBuf = saved.uuid
+        dnsttWsPathBuf = saved.wsPath
+        dnsttWsHostBuf = saved.wsHost
+        xrayUuidBuf = saved.vlessUuid
+        xrayWsPathBuf = saved.vlessWsPath
+        xrayWsHostBuf = saved.vlessWsHost
         etUuid = input("VLESS UUID", saved.uuid)
         etWsPath = input("WS path (mis. /ws)", saved.wsPath)
         etWsHost = input("WS Host / SNI", saved.wsHost)
@@ -570,7 +582,7 @@ class MainActivity : Activity() {
             saved.domain.isBlank() && saved.vlessAddress.isNotBlank() -> "xray"
             else -> "dnstt"
         }
-        switchTab(initialTab, persist = false)
+        switchTab(initialTab, persist = false, saveCurrent = false)
 
         setContentView(ScrollView(this).apply { addView(root) })
         applyModTheme()
@@ -616,9 +628,21 @@ class MainActivity : Activity() {
         etManualResolver.setText(p.manualResolver)
         applyQtypeToUi(p.normalizedQtype())
         spPreset.setSelection(presets.indexOf(p.preset).coerceAtLeast(1))
-        etUuid.setText(p.uuid)
-        etWsPath.setText(p.wsPath)
-        etWsHost.setText(p.wsHost)
+        dnsttUuidBuf = p.uuid
+        dnsttWsPathBuf = p.wsPath
+        dnsttWsHostBuf = p.wsHost
+        xrayUuidBuf = p.vlessUuid
+        xrayWsPathBuf = p.vlessWsPath
+        xrayWsHostBuf = p.vlessWsHost
+        if (activeTab == "xray") {
+            etUuid.setText(xrayUuidBuf)
+            etWsPath.setText(xrayWsPathBuf)
+            etWsHost.setText(xrayWsHostBuf)
+        } else {
+            etUuid.setText(dnsttUuidBuf)
+            etWsPath.setText(dnsttWsPathBuf)
+            etWsHost.setText(dnsttWsHostBuf)
+        }
         cbTls.isChecked = p.tls
         updateTlsBoxUi()
         etVlessAddress.setText(p.vlessAddress)
@@ -698,7 +722,7 @@ class MainActivity : Activity() {
                     } else {
                         ProfileStore.save(this, finalProfile)
                     }
-                    switchTab(targetTab)
+                    switchTab(targetTab, persist = true, saveCurrent = false)
                     val msg = "Diimpor (${res.detectedFormat}) -> tab ${targetTab.uppercase(Locale.ROOT)}: ${res.appliedFields.joinToString(", ")}"
                     LogStore.append(this, "IMPORT", msg)
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -864,9 +888,12 @@ class MainActivity : Activity() {
             manualResolver = etManualResolver.text.toString().trim(),
             qtype = etQtype.text.toString().trim().uppercase(Locale.ROOT).ifEmpty { "TXT" },
             preset = presets[spPreset.selectedItemPosition.coerceIn(0, presets.lastIndex)],
-            uuid = etUuid.text.toString().trim(),
-            wsPath = etWsPath.text.toString().trim(),
-            wsHost = etWsHost.text.toString().trim(),
+            uuid = if (activeTab == "xray") dnsttUuidBuf.trim() else etUuid.text.toString().trim(),
+            wsPath = if (activeTab == "xray") dnsttWsPathBuf.trim() else etWsPath.text.toString().trim(),
+            wsHost = if (activeTab == "xray") dnsttWsHostBuf.trim() else etWsHost.text.toString().trim(),
+            vlessUuid = if (activeTab == "xray") etUuid.text.toString().trim() else xrayUuidBuf.trim(),
+            vlessWsPath = if (activeTab == "xray") etWsPath.text.toString().trim() else xrayWsPathBuf.trim(),
+            vlessWsHost = if (activeTab == "xray") etWsHost.text.toString().trim() else xrayWsHostBuf.trim(),
             tls = cbTls.isChecked,
             vlessAddress = etVlessAddress.text.toString().trim(),
             vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
@@ -915,7 +942,8 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (p.uuid.isBlank()) {
+        val activeUuid = if (isXrayTab) p.vlessUuid else p.uuid
+        if (activeUuid.isBlank()) {
             LogStore.append(this, "UI", "Peringatan: VLESS UUID kosong")
         }
 
@@ -967,9 +995,9 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_MANUAL_RESOLVER, p.manualResolver)
             .putExtra(LiteVpnService.EXTRA_QTYPE, if (activeTab == "xray") "" else p.normalizedQtype())
             .putExtra(LiteVpnService.EXTRA_PRESET, p.preset)
-            .putExtra(LiteVpnService.EXTRA_UUID, p.uuid)
-            .putExtra(LiteVpnService.EXTRA_WS_PATH, p.wsPath)
-            .putExtra(LiteVpnService.EXTRA_WS_HOST, p.wsHost)
+            .putExtra(LiteVpnService.EXTRA_UUID, if (activeTab == "xray") p.vlessUuid else p.uuid)
+            .putExtra(LiteVpnService.EXTRA_WS_PATH, if (activeTab == "xray") p.vlessWsPath else p.wsPath)
+            .putExtra(LiteVpnService.EXTRA_WS_HOST, if (activeTab == "xray") p.vlessWsHost else p.wsHost)
             .putExtra(LiteVpnService.EXTRA_TLS, if (activeTab == "xray") p.tls else false)
             .putExtra(LiteVpnService.EXTRA_VLESS_ADDRESS, p.vlessAddress)
             .putExtra(LiteVpnService.EXTRA_VLESS_PORT, p.vlessPort)
@@ -1299,7 +1327,7 @@ class MainActivity : Activity() {
                                 applyProfileToUi(loaded)
                                 ProfileStore.save(ctx, loaded)
                                 ProfileStore.setActiveProfileId(ctx, sp.id)
-                                switchTab(targetTab, persist = false)
+                                switchTab(targetTab, persist = false, saveCurrent = false)
                                 Toast.makeText(ctx, "Profil dimuat: ${sp.name}", Toast.LENGTH_SHORT).show()
                             }
                             1 -> {
@@ -1946,12 +1974,38 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun switchTab(tab: String, persist: Boolean = true) {
+    private fun switchTab(tab: String, persist: Boolean = true, saveCurrent: Boolean = true) {
         if (persist && isVpnLocked()) {
             toastLocked()
             return
         }
+        if (saveCurrent && ::etUuid.isInitialized && ::etWsPath.isInitialized && ::etWsHost.isInitialized) {
+            if (activeTab == "xray") {
+                xrayUuidBuf = etUuid.text.toString().trim()
+                xrayWsPathBuf = etWsPath.text.toString().trim()
+                xrayWsHostBuf = etWsHost.text.toString().trim()
+            } else {
+                dnsttUuidBuf = etUuid.text.toString().trim()
+                dnsttWsPathBuf = etWsPath.text.toString().trim()
+                dnsttWsHostBuf = etWsHost.text.toString().trim()
+            }
+        }
         activeTab = if (tab == "xray") "xray" else "dnstt"
+        if (::etUuid.isInitialized && ::etWsPath.isInitialized && ::etWsHost.isInitialized) {
+            if (activeTab == "xray") {
+                etUuid.setText(xrayUuidBuf)
+                etWsPath.setText(xrayWsPathBuf)
+                etWsHost.setText(xrayWsHostBuf)
+            } else {
+                etUuid.setText(dnsttUuidBuf)
+                etWsPath.setText(dnsttWsPathBuf)
+                etWsHost.setText(dnsttWsHostBuf)
+            }
+        }
+        if (::sharedVlessContainer.isInitialized) {
+            (sharedVlessContainer.findViewWithTag<TextView>("shared_hdr"))?.text =
+                if (activeTab == "xray") "VLESS Backend (khusus XRAY / VLESS)" else "VLESS Backend (khusus DNSTT)"
+        }
         if (persist) {
             getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit()
                 .putString("active_mode", activeTab)

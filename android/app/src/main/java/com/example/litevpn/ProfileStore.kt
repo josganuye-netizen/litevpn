@@ -16,6 +16,9 @@ data class TunnelProfile(
     val uuid: String = "",
     val wsPath: String = "/ws",
     val wsHost: String = "",
+    val vlessUuid: String = "",
+    val vlessWsPath: String = "/ws",
+    val vlessWsHost: String = "",
     val tls: Boolean = false,
     val vlessAddress: String = "",
     val vlessPort: Int = 443,
@@ -94,6 +97,9 @@ object ProfileStore {
             uuid = sp.getString("uuid", "") ?: "",
             wsPath = sp.getString("ws_path", "/ws") ?: "/ws",
             wsHost = sp.getString("ws_host", "") ?: "",
+            vlessUuid = if (sp.contains("vless_uuid")) sp.getString("vless_uuid", "") ?: "" else sp.getString("uuid", "") ?: "",
+            vlessWsPath = if (sp.contains("vless_ws_path")) sp.getString("vless_ws_path", "/ws") ?: "/ws" else sp.getString("ws_path", "/ws") ?: "/ws",
+            vlessWsHost = if (sp.contains("vless_ws_host")) sp.getString("vless_ws_host", "") ?: "" else sp.getString("ws_host", "") ?: "",
             tls = sp.getBoolean("tls", false),
             vlessAddress = sp.getString("vless_address", "") ?: "",
             vlessPort = sp.getInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,
@@ -121,6 +127,9 @@ object ProfileStore {
             .putString("uuid", p.uuid.trim())
             .putString("ws_path", p.wsPath.trim())
             .putString("ws_host", p.wsHost.trim())
+            .putString("vless_uuid", p.vlessUuid.trim())
+            .putString("vless_ws_path", p.vlessWsPath.trim())
+            .putString("vless_ws_host", p.vlessWsHost.trim())
             .putBoolean("tls", p.tls)
             .putString("vless_address", p.vlessAddress.trim())
             .putInt("vless_port", if (p.vlessPort in 1..65535) p.vlessPort else 443)
@@ -305,6 +314,9 @@ object ProfileStore {
         .put("uuid", p.uuid.trim())
         .put("ws_path", p.wsPath.trim())
         .put("ws_host", p.wsHost.trim())
+        .put("vless_uuid", p.vlessUuid.trim())
+        .put("vless_ws_path", p.vlessWsPath.trim())
+        .put("vless_ws_host", p.vlessWsHost.trim())
         .put("tls", p.tls)
         .put("vless_address", p.vlessAddress.trim())
         .put("vless_port", if (p.vlessPort in 1..65535) p.vlessPort else 443)
@@ -328,6 +340,9 @@ object ProfileStore {
         uuid = o.optString("uuid", ""),
         wsPath = o.optString("ws_path", "/ws"),
         wsHost = o.optString("ws_host", ""),
+        vlessUuid = if (o.has("vless_uuid")) o.optString("vless_uuid", "") else o.optString("uuid", ""),
+        vlessWsPath = if (o.has("vless_ws_path")) o.optString("vless_ws_path", "/ws") else o.optString("ws_path", "/ws"),
+        vlessWsHost = if (o.has("vless_ws_host")) o.optString("vless_ws_host", "") else o.optString("ws_host", ""),
         tls = o.optBoolean("tls", false),
         vlessAddress = o.optString("vless_address", ""),
         vlessPort = o.optInt("vless_port", 443).takeIf { it in 1..65535 } ?: 443,

@@ -32,12 +32,12 @@ object LinkExporter {
      * Export profil ke format link vless:// standar (kompatibel Xray / v2rayNG / JOOS LITE VPN).
      */
     fun toVlessLink(p: TunnelProfile, remark: String = "JOOS-LITE"): String {
-        val uuid = p.uuid.trim()
+        val uuid = p.vlessUuid.ifBlank { p.uuid }.trim()
         val addr = p.vlessAddress.trim()
         val port = if (p.vlessPort in 1..65535) p.vlessPort else 80
         val security = if (p.tls) "tls" else "none"
-        val path = p.wsPath.ifBlank { "/" }
-        val host = p.wsHost.ifBlank { addr }
+        val path = p.vlessWsPath.ifBlank { p.wsPath }.ifBlank { "/" }
+        val host = p.vlessWsHost.ifBlank { p.wsHost }.ifBlank { addr }
 
         val params = buildList {
             add("encryption=none")
@@ -67,6 +67,9 @@ object LinkExporter {
             put("vless_port", p.vlessPort)
             put("ws_host", p.wsHost)
             put("ws_path", p.wsPath)
+            put("vless_uuid", p.vlessUuid)
+            put("vless_ws_host", p.vlessWsHost)
+            put("vless_ws_path", p.vlessWsPath)
             put("sni", p.sni)
             put("payload", p.payload)
             put("tls", p.tls)

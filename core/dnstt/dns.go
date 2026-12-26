@@ -79,7 +79,9 @@ type DNSPacketConn struct {
 	upWin    *XqUploadWindow
 	rttMu    sync.Mutex
 	rttSlots [2048]rttSlot
-	dynAdj   atomic.Int64
+	dynAdj         atomic.Int64
+	rcodeErrStreak atomic.Int64
+	backoffUntil   atomic.Int64
 	// Sending on pollChan permits sendLoop to send an empty polling query.
 	// sendLoop also does its own polling according to a time schedule.
 	pollChan chan struct{}
@@ -289,6 +291,28 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 			}
 		}
 
+		if resp.Flags&0x8000 == 0x8000 {
+			rcode := resp.Flags & 0x000f
+			if rcode == 2 {
+				streak := c.rcodeErrStreak.Add(1)
+				shift := streak - 1
+				if shift > 4 {
+					shift = 4
+				}
+				delay := time.Duration(150<<shift) * time.Millisecond
+				if delay > 2500*time.Millisecond {
+					delay = 2500 * time.Millisecond
+				}
+				c.backoffUntil.Store(time.Now().Add(delay).UnixNano())
+				if streak == 1 || streak%5 == 0 {
+					log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay)
+				}
+			} else if rcode == dns.RcodeNoError {
+				if c.rcodeErrStreak.Swap(0) > 0 {
+					c.backoffUntil.Store(0)
+				}
+			}
+		}
 		payload := dnsResponsePayload(&resp, c.domain)
 
 		// Pull out the packets contained in the payload.
@@ -509,6 +533,11 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 		// Unlike in the server, in the client we assume that because
 		// the data capacity of queries is so limited, it's not worth
 		// trying to send more than one packet per query.
+		if until := c.backoffUntil.Load(); until > 0 {
+			if rem := time.Until(time.Unix(0, until)); rem > 0 {
+				time.Sleep(rem)
+			}
+		}
 		err := c.send(transport, p, addr)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {

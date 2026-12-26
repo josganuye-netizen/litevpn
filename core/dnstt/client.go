@@ -8,7 +8,9 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xtaci/kcp-go/v5"
@@ -53,8 +55,11 @@ func dnsNameCapacity(domain dns.Name) int {
 	return capacity
 }
 
-func handle(local net.Conn, sess *smux.Session, conv uint32) error {
+func handle(local net.Conn, sess *smux.Session, conv uint32, onOpen func(error)) error {
 	stream, err := sess.OpenStream()
+	if onOpen != nil {
+		onOpen(err)
+	}
 	if err != nil {
 		return fmt.Errorf("session %08x opening stream: %v", conv, err)
 	}
@@ -182,97 +187,199 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	})
 	defer stopUDP()
 
-	conn, err := kcp.NewConn2(remoteAddr, nil, 0, 0, pconn)
-	if err != nil {
-		return fmt.Errorf("opening KCP conn: %w", err)
-	}
-	defer func() {
-		log.Printf("end session %08x", conn.GetConv())
-		_ = conn.Close()
-	}()
-	stopKCP := context.AfterFunc(ctx, func() {
-		_ = conn.Close()
-	})
-	defer stopKCP()
-
-	log.Printf("begin session %08x", conn.GetConv())
-	conn.SetStreamMode(true)
-	wnd := opt.KCPWnd
-	if wnd <= 0 {
-		wnd = turbotunnel.QueueSize / 2
-	}
-	if opt.FastKCP {
-		interval := opt.KCPInterval
-		if interval <= 0 {
-			interval = 20
-		}
-		resend := opt.KCPResend
-		if resend <= 0 {
-			resend = 2
-		}
-		conn.SetNoDelay(1, interval, resend, opt.KCPNC)
-		conn.SetACKNoDelay(true)
-		conn.SetWriteDelay(false)
-		log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd)
-	} else {
-		conn.SetNoDelay(0, 0, 0, 1)
-	}
-	conn.SetWindowSize(wnd, wnd)
-	if rc := conn.SetMtu(mtu); !rc {
-		return fmt.Errorf("setting KCP MTU %d failed", mtu)
+	type activeSession struct {
+		sess       *smux.Session
+		conv       uint32
+		failStreak atomic.Int64
+		resetOnce  sync.Once
+		resetCh    chan struct{}
 	}
 
-	rw, err := noise.NewClient(conn, pubkey)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("noise handshake: %w", err)
-	}
-	log.Printf("noise handshake ok session=%08x", conn.GetConv())
+	var curSess atomic.Pointer[activeSession]
+	connCh := make(chan net.Conn, 32)
+	acceptErrCh := make(chan error, 1)
 
-	smuxConfig := smux.DefaultConfig()
-	smuxConfig.Version = 2
-	smuxConfig.KeepAliveTimeout = idleTimeout
-	if opt.StreamBuf > 0 {
-		smuxConfig.MaxStreamBuffer = opt.StreamBuf
-	} else {
-		smuxConfig.MaxStreamBuffer = 256 << 10
-	}
-	if opt.MaxRecvBuf > 0 {
-		smuxConfig.MaxReceiveBuffer = opt.MaxRecvBuf
-	}
-	if smuxConfig.MaxReceiveBuffer < smuxConfig.MaxStreamBuffer {
-		smuxConfig.MaxReceiveBuffer = smuxConfig.MaxStreamBuffer
-	}
-
-	sess, err := smux.Client(rw, smuxConfig)
-	if err != nil {
-		return fmt.Errorf("opening smux session: %w", err)
-	}
-	log.Printf("smux ready session=%08x", conn.GetConv())
-	defer sess.Close()
-	stopSess := context.AfterFunc(ctx, func() {
-		_ = sess.Close()
-	})
-	defer stopSess()
-
-	for {
-		local, err := ln.Accept()
-		if err != nil {
-			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
-				return nil
+	go func() {
+		for {
+			local, err := ln.Accept()
+			if err != nil {
+				if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+					close(connCh)
+					return
+				}
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					continue
+				}
+				acceptErrCh <- err
+				close(connCh)
+				return
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			select {
+			case connCh <- local:
+			case <-ctx.Done():
+				_ = local.Close()
+				close(connCh)
+				return
+			}
+		}
+	}()
+
+	buildSession := func() (*kcp.UDPSession, *activeSession, error) {
+		conn, err := kcp.NewConn2(remoteAddr, nil, 0, 0, pconn)
+		if err != nil {
+			return nil, nil, fmt.Errorf("opening KCP conn: %w", err)
+		}
+		log.Printf("begin session %08x", conn.GetConv())
+		conn.SetStreamMode(true)
+		wnd := opt.KCPWnd
+		if wnd <= 0 {
+			wnd = turbotunnel.QueueSize / 2
+		}
+		if opt.FastKCP {
+			interval := opt.KCPInterval
+			if interval <= 0 {
+				interval = 20
+			}
+			resend := opt.KCPResend
+			if resend <= 0 {
+				resend = 2
+			}
+			conn.SetNoDelay(1, interval, resend, opt.KCPNC)
+			conn.SetACKNoDelay(true)
+			conn.SetWriteDelay(false)
+			log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd)
+		} else {
+			conn.SetNoDelay(0, 0, 0, 1)
+		}
+		conn.SetWindowSize(wnd, wnd)
+		if rc := conn.SetMtu(mtu); !rc {
+			_ = conn.Close()
+			return nil, nil, fmt.Errorf("setting KCP MTU %d failed", mtu)
+		}
+
+		rw, err := noise.NewClient(conn, pubkey)
+		if err != nil {
+			_ = conn.Close()
+			if ctx.Err() != nil {
+				return nil, nil, nil
+			}
+			return nil, nil, fmt.Errorf("noise handshake: %w", err)
+		}
+		log.Printf("noise handshake ok session=%08x", conn.GetConv())
+
+		smuxConfig := smux.DefaultConfig()
+		smuxConfig.Version = 2
+		smuxConfig.KeepAliveTimeout = idleTimeout
+		if opt.StreamBuf > 0 {
+			smuxConfig.MaxStreamBuffer = opt.StreamBuf
+		} else {
+			smuxConfig.MaxStreamBuffer = 256 << 10
+		}
+		if opt.MaxRecvBuf > 0 {
+			smuxConfig.MaxReceiveBuffer = opt.MaxRecvBuf
+		}
+		if smuxConfig.MaxReceiveBuffer < smuxConfig.MaxStreamBuffer {
+			smuxConfig.MaxReceiveBuffer = smuxConfig.MaxStreamBuffer
+		}
+
+		sess, err := smux.Client(rw, smuxConfig)
+		if err != nil {
+			_ = conn.Close()
+			return nil, nil, fmt.Errorf("opening smux session: %w", err)
+		}
+		log.Printf("smux ready session=%08x", conn.GetConv())
+		return conn, &activeSession{
+			sess:    sess,
+			conv:    conn.GetConv(),
+			resetCh: make(chan struct{}),
+		}, nil
+	}
+
+	firstConn := true
+	for {
+		conn, st, err := buildSession()
+		if err != nil {
+			if firstConn {
+				return err
+			}
+			log.Printf("dnstt auto-reset rebuild failed: %v (retry 2s)", err)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(2 * time.Second):
 				continue
 			}
-			return err
 		}
-		go func() {
-			defer local.Close()
-			if err := handle(local, sess, conn.GetConv()); err != nil {
-				log.Printf("handle: %v", err)
+		if st == nil {
+			return nil
+		}
+		firstConn = false
+		curSess.Store(st)
+
+		stopKCP := context.AfterFunc(ctx, func() {
+			_ = st.sess.Close()
+			_ = conn.Close()
+		})
+
+		reset := false
+		for !reset {
+			select {
+			case <-ctx.Done():
+				stopKCP()
+				_ = st.sess.Close()
+				log.Printf("end session %08x", st.conv)
+				_ = conn.Close()
+				return nil
+			case err := <-acceptErrCh:
+				stopKCP()
+				_ = st.sess.Close()
+				log.Printf("end session %08x", st.conv)
+				_ = conn.Close()
+				return err
+			case <-st.resetCh:
+				reset = true
+			case local, ok := <-connCh:
+				if !ok {
+					stopKCP()
+					_ = st.sess.Close()
+					log.Printf("end session %08x", st.conv)
+					_ = conn.Close()
+					return nil
+				}
+				go func(lc net.Conn, s *activeSession) {
+					defer lc.Close()
+					err := handle(lc, s.sess, s.conv, func(openErr error) {
+						if openErr == nil {
+							s.failStreak.Store(0)
+							return
+						}
+						msg := strings.ToLower(openErr.Error())
+						if strings.Contains(msg, "timeout") || strings.Contains(msg, "closed") || errors.Is(openErr, io.EOF) || errors.Is(openErr, io.ErrClosedPipe) {
+							n := s.failStreak.Add(1)
+							if n >= 3 {
+								s.resetOnce.Do(func() {
+									log.Printf("dnstt auto-reset session=%08x streak=%d err=%v", s.conv, n, openErr)
+									close(s.resetCh)
+								})
+							}
+						}
+					})
+					if err != nil {
+						log.Printf("handle: %v", err)
+					}
+				}(local, st)
 			}
-		}()
+		}
+
+		stopKCP()
+		_ = st.sess.Close()
+		log.Printf("end session %08x", st.conv)
+		_ = conn.Close()
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(1500 * time.Millisecond):
+		}
 	}
 }
