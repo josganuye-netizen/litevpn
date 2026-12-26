@@ -208,6 +208,23 @@ class LiteVpnService : VpnService() {
             builder.addDnsServer("1.1.1.1")
             builder.addDnsServer("1.0.0.1")
         }
+        val bypassRaw = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+            .getString("bypass_apps", "") ?: ""
+        val bypassList = bypassRaw.split(',', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != packageName }
+            .distinct()
+        var bypassedCount = 0
+        for (pkg in bypassList) {
+            try {
+                builder.addDisallowedApplication(pkg)
+                bypassedCount++
+            } catch (_: Throwable) {
+            }
+        }
+        if (bypassedCount > 0) {
+            LogStore.append(this, "TUN", "Bypass aktif untuk $bypassedCount aplikasi")
+        }
         val pfd = builder
             .addDisallowedApplication(packageName)
             .establish()
@@ -294,7 +311,14 @@ class LiteVpnService : VpnService() {
         val proc = pb.start()
         coreProc = proc
 
-        val json = profile.toCoreJson(resolverAddr)
+        val adblockEnabled = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+            .getBoolean("adblock_enabled", false)
+        val baseJson = profile.toCoreJson(resolverAddr)
+        val json = try {
+            org.json.JSONObject(baseJson).put("adblock", adblockEnabled).toString()
+        } catch (_: Throwable) {
+            baseJson
+        }
         proc.outputStream.bufferedWriter().use { it.write(json) }
 
         val readyLatch = CountDownLatch(1)

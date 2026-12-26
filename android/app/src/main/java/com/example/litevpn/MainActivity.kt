@@ -57,6 +57,18 @@ class MainActivity : Activity() {
     private lateinit var etSni: EditText
     private lateinit var etPayload: EditText
     private lateinit var etProxyHost: EditText
+    private lateinit var btnPayloadToggle: TextView
+    private lateinit var btnProxyToggle: TextView
+    private fun isPayloadToggleOn(): Boolean =
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).getBoolean("payload_toggle_on", true)
+    private fun setPayloadToggleOn(on: Boolean) {
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit().putBoolean("payload_toggle_on", on).apply()
+    }
+    private fun isProxyToggleOn(): Boolean =
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).getBoolean("proxy_toggle_on", true)
+    private fun setProxyToggleOn(on: Boolean) {
+        getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit().putBoolean("proxy_toggle_on", on).apply()
+    }
     private lateinit var cardPayload: LinearLayout
     private lateinit var tvPayloadSub: TextView
     private lateinit var cardProxy: LinearLayout
@@ -942,8 +954,8 @@ class MainActivity : Activity() {
             vlessAddress = etVlessAddress.text.toString().trim(),
             vlessPort = etVlessPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443,
             sni = etSni.text.toString().trim(),
-            payload = etPayload.text.toString(),
-            proxyHost = etProxyHost.text.toString().trim(),
+            payload = if (isPayloadToggleOn()) etPayload.text.toString() else "",
+            proxyHost = if (isProxyToggleOn()) etProxyHost.text.toString().trim() else "",
             autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
             autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
             autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
@@ -1238,6 +1250,9 @@ class MainActivity : Activity() {
 
         val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
         val autoPingOn = prefs.getBoolean("auto_ping_enabled", true)
+        var adblockOn = prefs.getBoolean("adblock_enabled", false)
+        val bypassCount = (prefs.getString("bypass_apps", "") ?: "")
+            .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().size
         val autoPingSec = prefs.getInt("auto_ping_interval_sec", 30)
         val customTimeoutSec = prefs.getInt("custom_timeout_sec", 20)
 
@@ -1509,6 +1524,60 @@ class MainActivity : Activity() {
             accentHex = "#06B6D4"
         ) { showAutoPingDialog() }
         addItem(
+            "AdBlock Iklan",
+            if (adblockOn) "Aktif • blokir domain iklan/tracker ringan" else "Nonaktif • ketuk untuk mengaktifkan",
+            accentHex = "#10B981"
+        ) {
+            adblockOn = !adblockOn
+            prefs.edit().putBoolean("adblock_enabled", adblockOn).apply()
+            Toast.makeText(
+                ctx,
+                if (adblockOn) "AdBlock Iklan: ON (restart VPN untuk menerapkan)" else "AdBlock Iklan: OFF (restart VPN untuk menerapkan)",
+                Toast.LENGTH_SHORT
+            ).show()
+            dialog.dismiss()
+            showSettingsDialog()
+        }
+        addItem(
+            "Bypass Aplikasi",
+            if (bypassCount > 0) "$bypassCount aplikasi dilewatkan dari VPN" else "Nonaktif • semua aplikasi lewat VPN",
+            accentHex = "#F59E0B"
+        ) {
+            val pmApp = ctx.packageManager
+            val savedSet = (prefs.getString("bypass_apps", "") ?: "")
+                .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+            val apps = pmApp.getInstalledApplications(0)
+                .filter { it.packageName != ctx.packageName && pmApp.getLaunchIntentForPackage(it.packageName) != null }
+                .map { pmApp.getApplicationLabel(it).toString() to it.packageName }
+                .sortedBy { it.first.lowercase(Locale.ROOT) }
+            if (apps.isEmpty()) {
+                Toast.makeText(ctx, "Tidak ada aplikasi ditemukan", Toast.LENGTH_SHORT).show()
+                return@addItem
+            }
+            val labels = apps.map { "${it.first}\n${it.second}" }.toTypedArray()
+            val checked = BooleanArray(apps.size) { i -> savedSet.contains(apps[i].second) }
+            AlertDialog.Builder(ctx)
+                .setTitle("Bypass Aplikasi (Split Tunnel)")
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    checked[which] = isChecked
+                }
+                .setNeutralButton("Reset") { _, _ ->
+                    prefs.edit().remove("bypass_apps").apply()
+                    Toast.makeText(ctx, "Bypass direset (restart VPN untuk menerapkan)", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                    showSettingsDialog()
+                }
+                .setPositiveButton("Simpan") { _, _ ->
+                    val picked = apps.indices.filter { checked[it] }.map { apps[it].second }
+                    prefs.edit().putString("bypass_apps", picked.joinToString(",")).apply()
+                    Toast.makeText(ctx, "Bypass disimpan: ${picked.size} app (restart VPN)", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                    showSettingsDialog()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
+        addItem(
             "Impor Link",
             "VLESS, Xray, DNSTT, atau JSON ke form aktif",
             accentHex = "#6366F1"
@@ -1711,13 +1780,48 @@ class MainActivity : Activity() {
             return box to tvSub
         }
 
+        fun makeTogglePill(onClick: () -> Unit): TextView = TextView(this).apply {
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = android.view.Gravity.CENTER
+            setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dpPx(6)
+            }
+            setOnClickListener { onClick() }
+        }
+
         val (pCard, pSub) = makeCard("Payload", 0, 3) { showPayloadDialog() }
         cardPayload = pCard
         tvPayloadSub = pSub
+        btnPayloadToggle = makeTogglePill {
+            if (isVpnLocked()) { toastLocked(); return@makeTogglePill }
+            val hasText = etPayload.text.toString().isNotBlank()
+            val next = !isPayloadToggleOn()
+            if (next && !hasText) {
+                showPayloadDialog()
+                return@makeTogglePill
+            }
+            setPayloadToggleOn(next)
+            updatePayloadProxyCards()
+        }
+        cardPayload.addView(btnPayloadToggle)
 
         val (xCard, xSub) = makeCard("Proxy", 3, 0) { showProxyDialog() }
         cardProxy = xCard
         tvProxySub = xSub
+        btnProxyToggle = makeTogglePill {
+            if (isVpnLocked()) { toastLocked(); return@makeTogglePill }
+            val hasText = etProxyHost.text.toString().trim().isNotEmpty()
+            val next = !isProxyToggleOn()
+            if (next && !hasText) {
+                showProxyDialog()
+                return@makeTogglePill
+            }
+            setProxyToggleOn(next)
+            updatePayloadProxyCards()
+        }
+        cardProxy.addView(btnProxyToggle)
 
         row.addView(cardPayload)
         row.addView(cardProxy)
@@ -1729,9 +1833,10 @@ class MainActivity : Activity() {
         if (!::cardPayload.isInitialized || !::cardProxy.isInitialized) return
 
         val rawPayload = etPayload.text.toString()
-        val payloadOn = rawPayload.isNotBlank()
+        val payloadHasText = rawPayload.isNotBlank()
+        val payloadOn = payloadHasText && isPayloadToggleOn()
         val payloadSub = if (!payloadOn) {
-            "OFF"
+            if (payloadHasText) "OFF (tersimpan)" else "OFF"
         } else {
             val norm = rawPayload
                 .replace("[crlf]", "\n", ignoreCase = true)
@@ -1768,11 +1873,27 @@ class MainActivity : Activity() {
         tvPayloadSub.setTextColor(Color.parseColor(if (payloadOn) onSub else offSub))
 
         val proxyHost = etProxyHost.text.toString().trim()
-        val proxyOn = proxyHost.isNotEmpty()
+        val proxyHasText = proxyHost.isNotEmpty()
+        val proxyOn = proxyHasText && isProxyToggleOn()
         cardProxy.background = roundedCard(if (proxyOn) onBg else offBg, if (proxyOn) "#6366F1" else offStroke, 10, if (proxyOn) 1.25f else 1f)
         (cardProxy.getChildAt(0) as? TextView)?.setTextColor(Color.parseColor(if (proxyOn) onTitle else offTitle))
-        tvProxySub.text = if (proxyOn) "ON • $proxyHost" else "OFF"
+        tvProxySub.text = when {
+            proxyOn -> "ON • $proxyHost"
+            proxyHasText -> "OFF (tersimpan)"
+            else -> "OFF"
+        }
         tvProxySub.setTextColor(Color.parseColor(if (proxyOn) onSub else offSub))
+
+        if (::btnPayloadToggle.isInitialized) {
+            btnPayloadToggle.text = if (payloadOn) "ON" else "OFF"
+            btnPayloadToggle.setTextColor(Color.parseColor(if (payloadOn) "#FFFFFF" else if (dark) "#CBD5E1" else "#475569"))
+            btnPayloadToggle.background = roundedCard(if (payloadOn) "#6366F1" else if (dark) "#1E293B" else "#E2E8F0", if (payloadOn) "#6366F1" else offStroke, 99, 1f)
+        }
+        if (::btnProxyToggle.isInitialized) {
+            btnProxyToggle.text = if (proxyOn) "ON" else "OFF"
+            btnProxyToggle.setTextColor(Color.parseColor(if (proxyOn) "#FFFFFF" else if (dark) "#CBD5E1" else "#475569"))
+            btnProxyToggle.background = roundedCard(if (proxyOn) "#6366F1" else if (dark) "#1E293B" else "#E2E8F0", if (proxyOn) "#6366F1" else offStroke, 99, 1f)
+        }
     }
 
     private fun makeDialogBtn(title: String, fillHex: String, strokeHex: String, textHex: String, weight: Float, endMarginDp: Int, onClick: () -> Unit): TextView =
@@ -1913,6 +2034,7 @@ class MainActivity : Activity() {
         })
         btnRow.addView(makeDialogBtn("Simpan", "#4F46E5", "#818CF8", "#FFFFFF", 1.1f, 0) {
             etPayload.setText(inputBox.text.toString())
+            setPayloadToggleOn(inputBox.text.toString().isNotBlank())
             ProfileStore.save(this@MainActivity, currentProfile())
             updatePayloadProxyCards()
             Toast.makeText(
@@ -1998,6 +2120,7 @@ class MainActivity : Activity() {
         btnRow.addView(makeDialogBtn("Simpan", "#4F46E5", "#818CF8", "#FFFFFF", 1.1f, 0) {
             val valHost = inputBox.text.toString().trim()
             etProxyHost.setText(valHost)
+            setProxyToggleOn(valHost.isNotEmpty())
             ProfileStore.save(this@MainActivity, currentProfile())
             updatePayloadProxyCards()
             Toast.makeText(

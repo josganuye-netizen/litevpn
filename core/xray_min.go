@@ -12,6 +12,8 @@ import (
 	_ "github.com/xtls/xray-core/app/log"
 	_ "github.com/xtls/xray-core/app/proxyman/inbound"
 	_ "github.com/xtls/xray-core/app/proxyman/outbound"
+	_ "github.com/xtls/xray-core/app/router"
+	_ "github.com/xtls/xray-core/proxy/blackhole"
 	_ "github.com/xtls/xray-core/proxy/socks"
 	_ "github.com/xtls/xray-core/proxy/trojan"
 	_ "github.com/xtls/xray-core/proxy/vless/outbound"
@@ -24,7 +26,7 @@ import (
 	"github.com/xtls/xray-core/infra/conf/serial"
 )
 
-func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg) (*core.Instance, error) {
+func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg, adblock bool) (*core.Instance, error) {
 	socksHost, socksPortStr, err := net.SplitHostPort(socksListen)
 	if err != nil {
 		return nil, fmt.Errorf("socks_listen: %w", err)
@@ -197,9 +199,34 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 					"auth": "noauth",
 					"udp":  true,
 				},
+				"sniffing": map[string]any{
+					"enabled":      adblock,
+					"destOverride": []string{"http", "tls"},
+				},
 			},
 		},
 		"outbounds": []map[string]any{outbound},
+	}
+	if adblock {
+		outbound["tag"] = "proxy"
+		xrayJSON["outbounds"] = []map[string]any{
+			outbound,
+			{
+				"tag":      "block",
+				"protocol": "blackhole",
+				"settings": map[string]any{},
+			},
+		}
+		xrayJSON["routing"] = map[string]any{
+			"domainStrategy": "AsIs",
+			"rules": []map[string]any{
+				{
+					"type":        "field",
+					"domain":      adblockDomains,
+					"outboundTag": "block",
+				},
+			},
+		}
 	}
 
 	raw, err := json.Marshal(xrayJSON)
@@ -221,4 +248,51 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 		return nil, fmt.Errorf("inst.Start: %w", err)
 	}
 	return inst, nil
+}
+
+var adblockDomains = []string{
+	"domain:doubleclick.net",
+	"domain:googlesyndication.com",
+	"domain:googleadservices.com",
+	"domain:adservice.google.com",
+	"domain:pagead2.googlesyndication.com",
+	"domain:admob.com",
+	"domain:app-measurement.com",
+	"domain:ads.tiktok.com",
+	"domain:analytics.tiktok.com",
+	"domain:ads-sg.tiktok.com",
+	"domain:an.facebook.com",
+	"domain:pixel.facebook.com",
+	"domain:applovin.com",
+	"domain:applvn.com",
+	"domain:unityads.unity3d.com",
+	"domain:ironsrc.com",
+	"domain:supersonicads.com",
+	"domain:vungle.com",
+	"domain:chartboost.com",
+	"domain:inmobi.com",
+	"domain:taboola.com",
+	"domain:outbrain.com",
+	"domain:criteo.com",
+	"domain:pubmatic.com",
+	"domain:adnxs.com",
+	"domain:rubiconproject.com",
+	"domain:casalemedia.com",
+	"domain:popads.net",
+	"domain:popcash.net",
+	"domain:propellerads.com",
+	"domain:exoclick.com",
+	"domain:adsterra.com",
+	"domain:juicyads.com",
+	"domain:mgid.com",
+	"domain:revcontent.com",
+	"domain:scorecardresearch.com",
+	"domain:amazon-adsystem.com",
+	"domain:ads.yahoo.com",
+	"domain:advertising.com",
+	"domain:ads.twitter.com",
+	"domain:ads-api.twitter.com",
+	"domain:mintegral.com",
+	"domain:pangle.io",
+	"domain:pangolin-sdk-toutiao.com",
 }

@@ -20,6 +20,7 @@ type Config struct {
 	Profile     string    `json:"profile"`
 	DNS         DNSConfig `json:"dns"`
 	VLESS       VlessCfg  `json:"vless"`
+	AdBlock     bool      `json:"adblock"`
 }
 
 type DNSConfig struct {
@@ -247,7 +248,7 @@ func main() {
 
 	vForXray := cfg.VLESS
 	vForXray.TLS = xrayTLS
-	xrayInst, err := startXrayMinimal(cfg.SocksListen, bridgeHost, bridgePortStr, vForXray)
+	xrayInst, err := startXrayMinimal(cfg.SocksListen, bridgeHost, bridgePortStr, vForXray, cfg.AdBlock)
 	if err != nil {
 		fmt.Printf("ERR xray start: %v\n", err)
 		os.Exit(1)
