@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
     private lateinit var dnsttContainer: android.widget.LinearLayout
+    private lateinit var dnsttExtraContainer: android.widget.LinearLayout
     private lateinit var xrayContainer: android.widget.LinearLayout
     private lateinit var xrayExtraContainer: android.widget.LinearLayout
     private lateinit var cbTls: CheckBox
@@ -384,6 +385,7 @@ class MainActivity : Activity() {
         tabRow.addView(btnTabXray, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         dnsttContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        dnsttExtraContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
         xrayContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
 
         // Pisahkan view milik DNSTT vs XRAY dari root sebelum logHeader/logScroll
@@ -452,15 +454,15 @@ class MainActivity : Activity() {
             addView(colD(findD("Mode Resolver")?.also { (it as? TextView)?.maxLines = 1 }, takeD(spResolverMode)?.let { wrapSp(it as Spinner) }, 1f, dGap))
             addView(colD(findD("IP Resolver Manual")?.also { (it as? TextView)?.maxLines = 1 }, takeD(etManualResolver), 1.3f, 0))
         }
-        dnsttContainer.addView(resolverRow)
-        dnsttContainer.addView(LinearLayout(this).apply {
+        dnsttExtraContainer.addView(resolverRow)
+        dnsttExtraContainer.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(colD(findD("DNS QType Preset")?.also { (it as? TextView)?.apply { text = "QType Preset"; maxLines = 1 } }, takeD(spQtype)?.let { wrapSp(it as Spinner) }, 1f, dGap))
             addView(colD(findD("Custom QType")?.also { (it as? TextView)?.apply { text = "Custom QType"; maxLines = 1 } }, takeD(etQtype), 1.3f, 0))
         })
-        takeD(findD("Preset RAM")?.also { (it as? TextView)?.maxLines = 1 })?.let { dnsttContainer.addView(it) }
-        takeD(spPreset)?.let { dnsttContainer.addView(wrapSp(it as Spinner), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        takeD(findD("Preset RAM")?.also { (it as? TextView)?.maxLines = 1 })?.let { dnsttExtraContainer.addView(it) }
+        takeD(spPreset)?.let { dnsttExtraContainer.addView(wrapSp(it as Spinner), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         toMoveDnstt.forEach { takeD(it)?.let { rem -> dnsttContainer.addView(rem) } }
         toMoveXray.forEach { root.removeView(it) }
         val usedXray = mutableSetOf<View>()
@@ -594,6 +596,7 @@ class MainActivity : Activity() {
         root.addView(xrayContainer, insertAt + 2)
         root.addView(sharedVlessContainer, insertAt + 3)
         root.addView(xrayExtraContainer, insertAt + 4)
+        root.addView(dnsttExtraContainer, insertAt + 5)
 
         // Default tab mengikuti mode terakhir yang tersimpan
         val initialTab = when {
@@ -1662,24 +1665,24 @@ class MainActivity : Activity() {
         fun makeCard(title: String, marginLeftDp: Int, marginRightDp: Int, onClick: () -> Unit): Pair<LinearLayout, TextView> {
             val tvTitle = TextView(this).apply {
                 text = title
-                textSize = 12f
+                textSize = 11.5f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#F1F5F9"))
                 maxLines = 1
             }
             val tvSub = TextView(this).apply {
                 text = "OFF"
-                textSize = 10.5f
+                textSize = 10f
                 setTextColor(Color.parseColor("#64748B"))
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(0, dpPx(1), 0, 0)
+                setPadding(0, 0, 0, 0)
             }
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                minimumHeight = dpPx(44)
-                setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
+                minimumHeight = dpPx(38)
+                setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
                 isClickable = true
                 isFocusable = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -2044,6 +2047,9 @@ class MainActivity : Activity() {
         }
         if (::dnsttContainer.isInitialized && ::xrayContainer.isInitialized) {
             dnsttContainer.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
+            if (::dnsttExtraContainer.isInitialized) {
+                dnsttExtraContainer.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
+            }
             xrayContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
             if (::xrayExtraContainer.isInitialized) {
                 xrayExtraContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
