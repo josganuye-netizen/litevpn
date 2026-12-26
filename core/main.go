@@ -221,6 +221,12 @@ func main() {
 		go runWithReconnect("payload-proxy", func() error {
 			return startPayloadProxy(ctx, ln, cfg.VLESS)
 		})
+	} else if _, _, ok := parseOneRingHosts(cfg.VLESS.SNI); cfg.VLESS.TLS && ok {
+		targetHost, targetPort := resolveDialHostPort(cfg.VLESS)
+		target := net.JoinHostPort(targetHost, targetPort)
+		go runWithReconnect("onering-frag", func() error {
+			return startOneRingBridge(ctx, ln, target, cfg.VLESS.SNI)
+		})
 	} else {
 		bridgeHost, bridgePortStr = resolveDialHostPort(cfg.VLESS)
 	}
