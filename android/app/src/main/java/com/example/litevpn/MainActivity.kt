@@ -496,41 +496,43 @@ class MainActivity : Activity() {
         takeView(findXrayText("DIRECT VLESS"))
         takeView(findXrayText("Pakai Mode Direct"))
 
-        val colGap = dpPx(6)
+        fun makeSectionHeader(title: String, tagName: String? = null): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dpPx(10); bottomMargin = dpPx(4) }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                if (tagName != null) tag = tagName
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#6366F1"))
+                setPadding(dpPx(2), dpPx(2), 0, dpPx(4))
+            })
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(Color.parseColor("#6366F1"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(2))
+            })
+        }
+        val mwFull = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         etVlessAddress.hint = "domain / IP"; etVlessPort.hint = "443"
         etWsHost.hint = "domain host"; etWsPath.hint = "/ws"; etSni.hint = "otomatis"
-        fun mkRow() = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val lblAddr = findXrayText("VLESS Address")?.also { (it as? TextView)?.apply { text = "Address / Host"; maxLines = 1 } }
-        val lblPort = findXrayText("VLESS Port")?.also { (it as? TextView)?.apply { text = "Port"; maxLines = 1 } }
-        xrayContainer.addView(mkRow().apply {
-            addView(makeCol(lblAddr, etVlessAddress, 2.6f, colGap))
-            addView(makeCol(lblPort, etVlessPort, 0.9f, 0))
-        })
-        sharedVlessContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(label("VLESS Backend (sinkron Xray & DNSTT)").apply {
-                tag = "shared_hdr"
-                maxLines = 1
-                setPadding(dpPx(2), dpPx(8), 0, dpPx(1))
-            })
-            takeView(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "UUID" })?.let { addView(it) }
-            takeView(etUuid)?.let { addView(it) }
-            val lblWsHost = findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "WS Host"; maxLines = 1 } }
-            val lblWsPath = findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "WS Path"; maxLines = 1 } }
-            addView(mkRow().apply {
-                addView(makeCol(lblWsHost, etWsHost, 1.6f, colGap))
-                addView(makeCol(lblWsPath, etWsPath, 1f, 0))
-            })
-        }
-        val lblSni = findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } }
+
+        // Section 1: Server Settings (satu kolom rapi)
+        xrayContainer.addView(makeSectionHeader("Server Settings"))
+        takeView(findXrayText("VLESS Address")?.also { (it as? TextView)?.apply { text = "Server Address"; maxLines = 1 } })?.let { xrayContainer.addView(it, mwFull) }
+        takeView(etVlessAddress)?.let { xrayContainer.addView(it, mwFull) }
+        takeView(findXrayText("VLESS Port")?.also { (it as? TextView)?.apply { text = "Server Port"; maxLines = 1 } })?.let { xrayContainer.addView(it, mwFull) }
+        takeView(etVlessPort)?.let { xrayContainer.addView(it, mwFull) }
+        takeView(findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } })?.let { xrayContainer.addView(it, mwFull) }
+        takeView(etSni)?.let { xrayContainer.addView(it, mwFull) }
+
         tlsBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER
-            minimumHeight = dpPx(34)
-            setPadding(dpPx(4), 0, dpPx(4), 0)
+            minimumHeight = dpPx(36)
+            setPadding(dpPx(10), 0, dpPx(10), 0)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -550,10 +552,20 @@ class MainActivity : Activity() {
             addView(tvTlsPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         updateTlsBoxUi()
-        xrayContainer.addView(mkRow().apply {
-            addView(makeCol(lblSni, etSni, 2.2f, colGap))
-            addView(makeCol(label("WSS").apply { maxLines = 1 }, tlsBox, 0.9f, 0))
-        })
+        xrayContainer.addView(label("TLS / WSS").apply { maxLines = 1 }, mwFull)
+        xrayContainer.addView(tlsBox, mwFull)
+
+        // Section 2: WS & Backend (sinkron Xray & DNSTT)
+        sharedVlessContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeSectionHeader("WS & Backend Settings", "shared_hdr"))
+            takeView(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "ID / UUID" })?.let { addView(it, mwFull) }
+            takeView(etUuid)?.let { addView(it, mwFull) }
+            takeView(findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "Host"; maxLines = 1 } })?.let { addView(it, mwFull) }
+            takeView(etWsHost)?.let { addView(it, mwFull) }
+            takeView(findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "Path"; maxLines = 1 } })?.let { addView(it, mwFull) }
+            takeView(etWsPath)?.let { addView(it, mwFull) }
+        }
 
         // Baris 7: Kartu minimalis Payload & Proxy (ketuk untuk edit)
         takeView(findXrayText("Proxy Host"))
@@ -703,7 +715,7 @@ class MainActivity : Activity() {
                     val targetTab = when {
                         hasDnstt && !hasVless -> "dnstt"
                         hasVless && !hasDnstt -> "xray"
-                        "vless" in fmt && "dnstt" !in fmt && "maxdns" !in fmt && "slowdns" !in fmt -> "xray"
+                        ("vless" in fmt || "vmess" in fmt || "trojan" in fmt) && "dnstt" !in fmt && "maxdns" !in fmt && "slowdns" !in fmt -> "xray"
                         "dnstt" in fmt || "maxdns" in fmt || "slowdns" in fmt -> "dnstt"
                         else -> activeTab
                     }
@@ -851,7 +863,7 @@ class MainActivity : Activity() {
                 Color.parseColor("#F3C969")
             lower.contains("err") || lower.contains("gagal") || lower.contains("crash") || lower.contains("dicabut") ->
                 Color.parseColor("#FF7A7A")
-            else -> Color.parseColor("#DCE3E8")
+            else -> Color.parseColor(if (isDarkTheme()) "#CBD5E1" else "#475569")
         }
         tvStatus.setTextColor(color)
         applyFormLock(isVpnLocked(msg))
@@ -1707,29 +1719,26 @@ class MainActivity : Activity() {
                 else -> "ON • Custom"
             }
         }
-        cardPayload.background = if (payloadOn) {
-            roundedCard("#17223B", "#6366F1", 10, 1.25f)
-        } else {
-            roundedCard("#111827", "#243248", 10, 1f)
-        }
-        (cardPayload.getChildAt(0) as? TextView)?.setTextColor(
-            Color.parseColor(if (payloadOn) "#F8FAFC" else "#CBD5E1")
-        )
+        val dark = isDarkTheme()
+        val offBg = if (dark) "#111827" else "#FFFFFF"
+        val offStroke = if (dark) "#243248" else "#CBD5E1"
+        val onBg = if (dark) "#17223B" else "#E0E7FF"
+        val onTitle = if (dark) "#F8FAFC" else "#1E1B4B"
+        val offTitle = if (dark) "#CBD5E1" else "#0F172A"
+        val onSub = if (dark) "#A5B4FC" else "#4338CA"
+        val offSub = "#64748B"
+
+        cardPayload.background = roundedCard(if (payloadOn) onBg else offBg, if (payloadOn) "#6366F1" else offStroke, 10, if (payloadOn) 1.25f else 1f)
+        (cardPayload.getChildAt(0) as? TextView)?.setTextColor(Color.parseColor(if (payloadOn) onTitle else offTitle))
         tvPayloadSub.text = payloadSub
-        tvPayloadSub.setTextColor(Color.parseColor(if (payloadOn) "#A5B4FC" else "#64748B"))
+        tvPayloadSub.setTextColor(Color.parseColor(if (payloadOn) onSub else offSub))
 
         val proxyHost = etProxyHost.text.toString().trim()
         val proxyOn = proxyHost.isNotEmpty()
-        cardProxy.background = if (proxyOn) {
-            roundedCard("#17223B", "#6366F1", 10, 1.25f)
-        } else {
-            roundedCard("#111827", "#243248", 10, 1f)
-        }
-        (cardProxy.getChildAt(0) as? TextView)?.setTextColor(
-            Color.parseColor(if (proxyOn) "#F8FAFC" else "#CBD5E1")
-        )
+        cardProxy.background = roundedCard(if (proxyOn) onBg else offBg, if (proxyOn) "#6366F1" else offStroke, 10, if (proxyOn) 1.25f else 1f)
+        (cardProxy.getChildAt(0) as? TextView)?.setTextColor(Color.parseColor(if (proxyOn) onTitle else offTitle))
         tvProxySub.text = if (proxyOn) "ON • $proxyHost" else "OFF"
-        tvProxySub.setTextColor(Color.parseColor(if (proxyOn) "#A5B4FC" else "#64748B"))
+        tvProxySub.setTextColor(Color.parseColor(if (proxyOn) onSub else offSub))
     }
 
     private fun makeDialogBtn(title: String, fillHex: String, strokeHex: String, textHex: String, weight: Float, endMarginDp: Int, onClick: () -> Unit): TextView =
@@ -2159,7 +2168,7 @@ class MainActivity : Activity() {
                                 when {
                                     "Gagal" in t || "ERR" in t || "Crash" in t || "dicabut" in t || "Timeout" in t -> Color.parseColor("#F87171")
                                     "Terhubung" in t || "Aktif" in t -> Color.parseColor("#34D399")
-                                    else -> Color.parseColor("#FBBF24")
+                                    else -> Color.parseColor(if (dark) "#CBD5E1" else "#475569")
                                 }
                             )
                         }
@@ -2177,6 +2186,7 @@ class MainActivity : Activity() {
             }
         }
         updateTlsBoxUi()
+        updatePayloadProxyCards()
         window.decorView.post {
             styleTree(window.decorView)
             applyFormLock(isVpnLocked())

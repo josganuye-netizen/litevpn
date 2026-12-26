@@ -32,7 +32,7 @@ object LinkImporter {
         val clean = ResolverManager.cleanHost(t)
         return if (ipv4Re.matches(clean) || (clean.contains(".") && !clean.contains(" ")) || clean.count { it == ':' } > 1) clean else null
     }
-    private val uriRe = Regex("(?i)(?:maxdns|vless|dnstt|slowdns)://[^\\s\"'<>]+")
+    private val uriRe = Regex("(?i)(?:maxdns|vless|vmess|trojan|dnstt|slowdns)://[^\\s\"'<>]+")
     val knownQtypes = setOf("A", "NS", "CNAME", "SOA", "NULL", "PTR", "MX", "TXT", "AAAA", "SRV", "SVCB", "HTTPS", "ANY", "CAA")
 
     fun isValidQtype(raw: String): Boolean {
@@ -103,6 +103,8 @@ object LinkImporter {
         val lower = rawUri.lowercase(Locale.ROOT)
         when {
             lower.startsWith("vless://") -> parseVlessUri(rawUri, state)
+            lower.startsWith("vmess://") -> parseVmessUri(rawUri, state)
+            lower.startsWith("trojan://") -> parseTrojanUri(rawUri, state)
             lower.startsWith("maxdns://") || lower.startsWith("dnstt://") || lower.startsWith("slowdns://") -> {
                 val scheme = rawUri.substringBefore("://").lowercase(Locale.ROOT)
                 state.formats.add(scheme)
@@ -195,6 +197,62 @@ body.contains(".") -> {
             }
         } catch (_: Throwable) {
         }
+    }
+
+    private fun parseVmessUri(rawUri: String, state: BuilderState) {
+        val body = rawUri.substringAfter("://").substringBefore("#").trim()
+        val decoded = tryDecodeBase64(body)?.trim() ?: return
+        state.formats.add("vmess")
+        if (decoded.startsWith("{")) {
+            parseJson(decoded, state)
+        }
+    }
+
+    private fun parseTrojanUri(rawUri: String, state: BuilderState) {
+        try {
+            val uri = Uri.parse(rawUri)
+            state.formats.add("trojan")
+            val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
+            if (userInfo.isNotBlank()) applyField("uuid", userInfo, state)
+
+            val hostAddr = uri.host?.trim()?.trim('[', ']').orEmpty()
+            if (hostAddr.isNotBlank()) applyField("vless_address", hostAddr, state)
+
+            val portVal = if (uri.port in 1..65535) uri.port else 443
+            applyField("vless_port", portVal.toString(), state)
+
+            val path = uri.getQueryParameter("path")?.trim().orEmpty()
+            if (path.isNotBlank()) {
+                applyField("path", path, state)
+            } else {
+                state.p = state.p.copy(wsPath = "/")
+                state.applied.add("ws_path")
+            }
+
+            val wsHost = uri.getQueryParameter("host")?.trim().orEmpty()
+            if (wsHost.isNotBlank()) {
+                applyField("ws_host", wsHost, state)
+            } else if (hostAddr.isNotBlank()) {
+                applyField("ws_host", hostAddr, state)
+            }
+
+            val sni = (uri.getQueryParameter("sni") ?: uri.getQueryParameter("peer") ?: uri.getQueryParameter("servername"))?.trim().orEmpty()
+            if (sni.isNotBlank()) {
+                applyField("sni", sni, state)
+            } else if (hostAddr.isNotBlank()) {
+                applyField("sni", hostAddr, state)
+            }
+
+            val sec = uri.getQueryParameter("security")?.trim()?.ifEmpty { null } ?: "tls"
+            applyField("security", sec, state)
+
+            val handled = setOf("path", "host", "sni", "peer", "servername", "security")
+            uri.queryParameterNames.forEach { k ->
+                if (k.lowercase(Locale.ROOT) in handled) return@forEach
+                val v = uri.getQueryParameter(k) ?: return@forEach
+                applyField(k, v, state)
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun parseQuery(query: String, state: BuilderState) {
