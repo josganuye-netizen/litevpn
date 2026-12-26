@@ -538,7 +538,7 @@ class LiteVpnService : VpnService() {
         val autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true)
         val autoPingIntervalMs = prefs.getInt("auto_ping_interval_sec", 30).coerceIn(5, 300) * 1000L
         val pingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").trim().ifBlank { "cp.cloudflare.com" }
-        val runPeriodic = periodic || autoPingEnabled
+        val runPeriodic = !manual && autoPingEnabled
         val t = Thread({
             if (!pingInFlight.compareAndSet(false, true)) {
                 if (manual) {

@@ -166,7 +166,7 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 			found101 = true
 			break
 		}
-		if len(fields) >= 2 && (fields[1] == "429" || fields[1] == "502" || fields[1] == "503" || fields[1] == "504") {
+		if len(fields) >= 2 && (fields[1] == "429" || fields[1] == "502" || fields[1] == "503" || fields[1] == "504") && connClose {
 			payloadRecordFail("http-" + fields[1])
 		}
 		if !payloadOkLogged.Load() || connClose {
@@ -193,6 +193,7 @@ func handlePayloadConn(ctx context.Context, local net.Conn, target string, v Vle
 	}
 	_ = remote.SetReadDeadline(time.Time{})
 	if !found101 {
+		payloadRecordFail("no-101")
 		logPayload(fmt.Sprintf("101 tidak ditemukan setelah 5 respons dari %s", target))
 		return
 	}
