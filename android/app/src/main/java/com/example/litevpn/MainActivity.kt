@@ -729,7 +729,16 @@ class MainActivity : Activity() {
                         else -> activeTab
                     }
                     val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
-                    val finalProfile = res.profile.copy(
+                    val syncedProfile = if (targetTab == "xray") {
+                        res.profile.copy(
+                            vlessUuid = if ("uuid" in res.appliedFields || res.profile.vlessUuid.isBlank()) res.profile.uuid else res.profile.vlessUuid,
+                            vlessWsHost = if ("ws_host" in res.appliedFields || res.profile.vlessWsHost.isBlank()) res.profile.wsHost else res.profile.vlessWsHost,
+                            vlessWsPath = if ("ws_path" in res.appliedFields || res.profile.vlessWsPath.isBlank()) res.profile.wsPath else res.profile.vlessWsPath
+                        )
+                    } else {
+                        res.profile
+                    }
+                    val finalProfile = syncedProfile.copy(
                         activeMode = targetTab,
                         darkTheme = isDarkTheme(),
                         autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),

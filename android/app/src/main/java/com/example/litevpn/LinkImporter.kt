@@ -367,7 +367,7 @@ body.contains(".") -> {
                 state.p = state.p.copy(wsPath = p)
                 state.applied.add("ws_path")
             }
-            "vlessaddress", "address", "addr", "server", "serveraddress", "serverhost", "vlesshost" -> {
+            "add", "vlessaddress", "address", "addr", "server", "serveraddress", "serverhost", "vlesshost" -> {
                 if (!valTrim.contains(" ")) {
                     state.p = state.p.copy(vlessAddress = valTrim.trim('[', ']'))
                     state.applied.add("vless_address")
