@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+var oneRingConnSeq int64
 
 func parseOneRingHosts(raw string) (realHost, bugHost string, ok bool) {
 	s := strings.TrimSpace(raw)
@@ -55,6 +59,7 @@ func startOneRingBridge(ctx context.Context, ln net.Listener, target, rawSNI str
 	if splitHint == "" {
 		splitHint = bugHost
 	}
+	fmt.Printf("[ONERING] LISTEN %s -> target=%s split=%s\n", ln.Addr().String(), target, splitHint)
 	tcpLn, isTCP := ln.(*net.TCPListener)
 	for {
 		if ctx.Err() != nil {
@@ -80,9 +85,15 @@ func startOneRingBridge(ctx context.Context, ln net.Listener, target, rawSNI str
 func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint string) {
 	defer client.Close()
 
+	id := atomic.AddInt64(&oneRingConnSeq, 1)
+	logThis := id <= 5
+
 	dialer := &net.Dialer{Timeout: 12 * time.Second}
 	remote, err := dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
+		if logThis {
+			fmt.Printf("[ONERING #%d] dial err (%s): %v\n", id, target, err)
+		}
 		return
 	}
 	defer remote.Close()
@@ -94,6 +105,9 @@ func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint str
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var hdr [5]byte
 	if _, err := io.ReadFull(client, hdr[:]); err != nil {
+		if logThis {
+			fmt.Printf("[ONERING #%d] read hdr err: %v\n", id, err)
+		}
 		return
 	}
 	if hdr[0] == 0x16 && hdr[1] == 0x03 {
@@ -101,20 +115,48 @@ func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint str
 		if recLen > 0 && recLen <= 16384 {
 			body := make([]byte, recLen)
 			if _, err := io.ReadFull(client, body); err != nil {
+				if logThis {
+					fmt.Printf("[ONERING #%d] read body err (len=%d): %v\n", id, recLen, err)
+				}
 				return
 			}
 			_ = client.SetReadDeadline(time.Time{})
-			if err := writeSplitTLSRecord(remote, hdr[:3], body, sniHint); err != nil {
+			sniIdx, chunks, werr := writeSplitTLSRecord(remote, hdr[:3], body, sniHint)
+			if logThis {
+				fmt.Printf("[ONERING #%d] split hdr=%x len=%d sniIdx=%d chunks=%d err=%v\n", id, hdr[:3], recLen, sniIdx, chunks, werr)
+			}
+			if werr != nil {
 				return
+			}
+			if logThis {
+				_ = remote.SetReadDeadline(time.Now().Add(5 * time.Second))
+				var first [16]byte
+				n, rerr := remote.Read(first[:])
+				_ = remote.SetReadDeadline(time.Time{})
+				fmt.Printf("[ONERING #%d] first resp n=%d hex=%x err=%v\n", id, n, first[:n], rerr)
+				if n > 0 {
+					if _, cwerr := client.Write(first[:n]); cwerr != nil {
+						return
+					}
+				}
+				if rerr != nil {
+					return
+				}
 			}
 		} else {
 			_ = client.SetReadDeadline(time.Time{})
+			if logThis {
+				fmt.Printf("[ONERING #%d] large/zero hdr=%x recLen=%d\n", id, hdr[:], recLen)
+			}
 			if _, err := remote.Write(hdr[:]); err != nil {
 				return
 			}
 		}
 	} else {
 		_ = client.SetReadDeadline(time.Time{})
+		if logThis {
+			fmt.Printf("[ONERING #%d] non-tls hdr=%x\n", id, hdr[:])
+		}
 		if _, err := remote.Write(hdr[:]); err != nil {
 			return
 		}
@@ -139,8 +181,9 @@ func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint str
 	}
 }
 
-func writeSplitTLSRecord(dst net.Conn, recPrefix []byte, body []byte, sniHint string) error {
+func writeSplitTLSRecord(dst net.Conn, recPrefix []byte, body []byte, sniHint string) (int, int, error) {
 	const maxChunk = 200
+	sniIdx := -1
 	cuts := []int{0, len(body)}
 	addCut := func(pos int) {
 		if pos > 0 && pos < len(body) {
@@ -149,6 +192,7 @@ func writeSplitTLSRecord(dst net.Conn, recPrefix []byte, body []byte, sniHint st
 	}
 	if len(sniHint) >= 2 {
 		if idx := indexASCIIFold(body, sniHint); idx >= 0 {
+			sniIdx = idx
 			addCut(idx + 2)
 			addCut(idx + len(sniHint)/2)
 		}
@@ -164,19 +208,20 @@ func writeSplitTLSRecord(dst net.Conn, recPrefix []byte, body []byte, sniHint st
 			uniq = append(uniq, c)
 		}
 	}
+	chunks := len(uniq) - 1
 
-	for i := 0; i < len(uniq)-1; i++ {
+	for i := 0; i < chunks; i++ {
 		chunk := body[uniq[i]:uniq[i+1]]
 		pkt := make([]byte, 5+len(chunk))
 		copy(pkt[:3], recPrefix)
 		binary.BigEndian.PutUint16(pkt[3:5], uint16(len(chunk)))
 		copy(pkt[5:], chunk)
 		if _, err := dst.Write(pkt); err != nil {
-			return err
+			return sniIdx, chunks, err
 		}
-		if i < len(uniq)-2 {
+		if i < chunks-1 {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	return nil
+	return sniIdx, chunks, nil
 }
