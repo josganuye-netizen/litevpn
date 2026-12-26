@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var btnTabXray: android.widget.Button
     private lateinit var dnsttContainer: android.widget.LinearLayout
     private lateinit var xrayContainer: android.widget.LinearLayout
+    private lateinit var xrayExtraContainer: android.widget.LinearLayout
     private lateinit var cbTls: CheckBox
     private lateinit var tlsBox: LinearLayout
     private lateinit var tvTlsPill: TextView
@@ -526,8 +527,24 @@ class MainActivity : Activity() {
         takeView(etVlessAddress)?.let { xrayContainer.addView(it, mwFull) }
         takeView(findXrayText("VLESS Port")?.also { (it as? TextView)?.apply { text = "Server Port"; maxLines = 1 } })?.let { xrayContainer.addView(it, mwFull) }
         takeView(etVlessPort)?.let { xrayContainer.addView(it, mwFull) }
-        takeView(findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "SNI (opsional)"; maxLines = 1 } })?.let { xrayContainer.addView(it, mwFull) }
-        takeView(etSni)?.let { xrayContainer.addView(it, mwFull) }
+        // Section 2: UUID, Host Header, Path (sinkron Xray & DNSTT)
+        sharedVlessContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(makeSectionHeader("WS & Backend Settings", "shared_hdr"))
+            takeView(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "UUID" })?.let { addView(it, mwFull) }
+            takeView(etUuid)?.let { addView(it, mwFull) }
+            takeView(findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "Host Header"; maxLines = 1 } })?.let { addView(it, mwFull) }
+            takeView(etWsHost)?.let { addView(it, mwFull) }
+            takeView(findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "Path"; maxLines = 1 } })?.let { addView(it, mwFull) }
+            takeView(etWsPath)?.let { addView(it, mwFull) }
+        }
+
+        // Lanjutan XRAY: Server Name (SNI), TLS / WSS, Payload & Proxy
+        xrayExtraContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        takeView(findXrayText("SNI (TLS")?.also { (it as? TextView)?.apply { text = "Server Name (SNI)"; maxLines = 1 } })?.let { xrayExtraContainer.addView(it, mwFull) }
+        takeView(etSni)?.let { xrayExtraContainer.addView(it, mwFull) }
 
         tlsBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -553,28 +570,16 @@ class MainActivity : Activity() {
             addView(tvTlsPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         updateTlsBoxUi()
-        xrayContainer.addView(label("TLS / WSS").apply { maxLines = 1 }, mwFull)
-        xrayContainer.addView(tlsBox, mwFull)
+        xrayExtraContainer.addView(label("TLS / WSS").apply { maxLines = 1 }, mwFull)
+        xrayExtraContainer.addView(tlsBox, mwFull)
 
-        // Section 2: WS & Backend (sinkron Xray & DNSTT)
-        sharedVlessContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(makeSectionHeader("WS & Backend Settings", "shared_hdr"))
-            takeView(findXrayText("VLESS UUID")?.also { (it as? TextView)?.text = "ID / UUID" })?.let { addView(it, mwFull) }
-            takeView(etUuid)?.let { addView(it, mwFull) }
-            takeView(findXrayText("WS Host")?.also { (it as? TextView)?.apply { text = "Host"; maxLines = 1 } })?.let { addView(it, mwFull) }
-            takeView(etWsHost)?.let { addView(it, mwFull) }
-            takeView(findXrayText("WS Path")?.also { (it as? TextView)?.apply { text = "Path"; maxLines = 1 } })?.let { addView(it, mwFull) }
-            takeView(etWsPath)?.let { addView(it, mwFull) }
-        }
-
-        // Baris 7: Kartu minimalis Payload & Proxy (ketuk untuk edit)
+        // Baris kartu Payload & Proxy (ketuk untuk edit)
         takeView(findXrayText("Proxy Host"))
         takeView(etProxyHost)
         takeView(findXrayText("Custom Payload"))
         takeView(payloadChipScroll)
         takeView(etPayload)
-        xrayContainer.addView(buildPayloadProxyCards())
+        xrayExtraContainer.addView(buildPayloadProxyCards())
 
         // Sisanya (jika ada) tetap ditambahkan agar tidak hilang
         toMoveXray.forEach { takeView(it)?.let { rem -> xrayContainer.addView(rem) } }
@@ -587,6 +592,7 @@ class MainActivity : Activity() {
         root.addView(dnsttContainer, insertAt + 1)
         root.addView(xrayContainer, insertAt + 2)
         root.addView(sharedVlessContainer, insertAt + 3)
+        root.addView(xrayExtraContainer, insertAt + 4)
 
         // Default tab mengikuti mode terakhir yang tersimpan
         val initialTab = when {
@@ -2016,8 +2022,10 @@ class MainActivity : Activity() {
             }
         }
         if (::sharedVlessContainer.isInitialized) {
-            (sharedVlessContainer.findViewWithTag<TextView>("shared_hdr"))?.text =
-                if (activeTab == "xray") "VLESS Backend (khusus XRAY / VLESS)" else "VLESS Backend (khusus DNSTT)"
+            sharedVlessContainer.findViewWithTag<TextView>("shared_hdr")?.let { hdr ->
+                hdr.text = "VLESS Backend (khusus DNSTT)"
+                (hdr.parent as? View)?.visibility = if (activeTab == "xray") View.GONE else View.VISIBLE
+            }
         }
         if (persist) {
             getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit()
@@ -2027,6 +2035,9 @@ class MainActivity : Activity() {
         if (::dnsttContainer.isInitialized && ::xrayContainer.isInitialized) {
             dnsttContainer.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
             xrayContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
+            if (::xrayExtraContainer.isInitialized) {
+                xrayExtraContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
+            }
         }
         applyModTheme()
     }
