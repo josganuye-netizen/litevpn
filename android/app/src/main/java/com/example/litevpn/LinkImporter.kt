@@ -152,6 +152,7 @@ body.contains(".") -> {
         try {
             val uri = Uri.parse(rawUri)
             state.formats.add("vless")
+            state.p = state.p.copy(protocol = "vless")
             val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
             if (userInfo.isNotBlank()) {
                 val norm = normalizeUuid(userInfo)
@@ -203,6 +204,8 @@ body.contains(".") -> {
         val body = rawUri.substringAfter("://").substringBefore("#").trim()
         val decoded = tryDecodeBase64(body)?.trim() ?: return
         state.formats.add("vmess")
+        state.p = state.p.copy(protocol = "vmess")
+        state.applied.add("protocol")
         if (decoded.startsWith("{")) {
             parseJson(decoded, state)
         }
@@ -212,6 +215,8 @@ body.contains(".") -> {
         try {
             val uri = Uri.parse(rawUri)
             state.formats.add("trojan")
+            state.p = state.p.copy(protocol = "trojan")
+            state.applied.add("protocol")
             val userInfo = uri.userInfo?.let { safeDecode(it) }.orEmpty()
             if (userInfo.isNotBlank()) applyField("uuid", userInfo, state)
 

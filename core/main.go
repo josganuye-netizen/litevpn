@@ -32,6 +32,7 @@ type DNSConfig struct {
 }
 
 type VlessCfg struct {
+	Protocol  string `json:"protocol"`
 	Address   string `json:"address"`
 	Port      int    `json:"port"`
 	UUID      string `json:"uuid"`
@@ -151,6 +152,10 @@ func main() {
 	cfg.DNS.PubkeyHex = strings.TrimSpace(cfg.DNS.PubkeyHex)
 	cfg.DNS.Resolver = strings.TrimSpace(cfg.DNS.Resolver)
 	cfg.DNS.QType = strings.TrimSpace(cfg.DNS.QType)
+	cfg.VLESS.Protocol = strings.ToLower(strings.TrimSpace(cfg.VLESS.Protocol))
+	if cfg.VLESS.Protocol == "" {
+		cfg.VLESS.Protocol = "vless"
+	}
 	cfg.VLESS.Address = strings.Trim(strings.TrimSpace(cfg.VLESS.Address), "[]")
 	cfg.VLESS.UUID = strings.TrimSpace(cfg.VLESS.UUID)
 	cfg.VLESS.WSPath = strings.TrimSpace(cfg.VLESS.WSPath)

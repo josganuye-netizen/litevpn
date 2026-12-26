@@ -51,6 +51,7 @@ class LiteVpnService : VpnService() {
         const val EXTRA_SNI = "sni"
         const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_PROXY_HOST = "proxy_host"
+        const val EXTRA_PROTOCOL = "protocol"
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_RUNNING = "running"
 
@@ -116,7 +117,8 @@ class LiteVpnService : VpnService() {
                     vlessPort = intent.getIntExtra(EXTRA_VLESS_PORT, 443).takeIf { it in 1..65535 } ?: 443,
                     sni = intent.getStringExtra(EXTRA_SNI) ?: "",
                     payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: "",
-                    proxyHost = intent.getStringExtra(EXTRA_PROXY_HOST) ?: ""
+                    proxyHost = intent.getStringExtra(EXTRA_PROXY_HOST) ?: "",
+                    protocol = intent.getStringExtra(EXTRA_PROTOCOL) ?: "vless"
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)

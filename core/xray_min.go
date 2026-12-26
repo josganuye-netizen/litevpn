@@ -13,7 +13,9 @@ import (
 	_ "github.com/xtls/xray-core/app/proxyman/inbound"
 	_ "github.com/xtls/xray-core/app/proxyman/outbound"
 	_ "github.com/xtls/xray-core/proxy/socks"
+	_ "github.com/xtls/xray-core/proxy/trojan"
 	_ "github.com/xtls/xray-core/proxy/vless/outbound"
+	_ "github.com/xtls/xray-core/proxy/vmess/outbound"
 	_ "github.com/xtls/xray-core/transport/internet/tcp"
 	_ "github.com/xtls/xray-core/transport/internet/tls"
 	_ "github.com/xtls/xray-core/transport/internet/websocket"
@@ -91,6 +93,67 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 		streamSettings["tlsSettings"] = tlsSettings
 	}
 
+	proto := strings.ToLower(strings.TrimSpace(v.Protocol))
+	if proto == "" {
+		proto = "vless"
+	}
+	var outbound map[string]any
+	switch proto {
+	case "vmess":
+		outbound = map[string]any{
+			"protocol": "vmess",
+			"settings": map[string]any{
+				"vnext": []map[string]any{
+					{
+						"address": targetHost,
+						"port":    bridgePort,
+						"users": []map[string]any{
+							{
+								"id":       strings.TrimSpace(v.UUID),
+								"alterId":  0,
+								"security": "auto",
+							},
+						},
+					},
+				},
+			},
+			"streamSettings": streamSettings,
+		}
+	case "trojan":
+		outbound = map[string]any{
+			"protocol": "trojan",
+			"settings": map[string]any{
+				"servers": []map[string]any{
+					{
+						"address":  targetHost,
+						"port":     bridgePort,
+						"password": strings.TrimSpace(v.UUID),
+					},
+				},
+			},
+			"streamSettings": streamSettings,
+		}
+	default:
+		outbound = map[string]any{
+			"protocol": "vless",
+			"settings": map[string]any{
+				"vnext": []map[string]any{
+					{
+						"address": targetHost,
+						"port":    bridgePort,
+						"users": []map[string]any{
+							{
+								"id":         strings.TrimSpace(v.UUID),
+								"encryption": "none",
+							},
+						},
+					},
+				},
+			},
+			"streamSettings": streamSettings,
+		}
+	}
+
 	xrayJSON := map[string]any{
 		"log": map[string]any{
 			"loglevel": "warning",
@@ -107,26 +170,7 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg)
 				},
 			},
 		},
-		"outbounds": []map[string]any{
-			{
-				"protocol": "vless",
-				"settings": map[string]any{
-					"vnext": []map[string]any{
-						{
-							"address": targetHost,
-							"port":    bridgePort,
-							"users": []map[string]any{
-								{
-									"id":         strings.TrimSpace(v.UUID),
-									"encryption": "none",
-								},
-							},
-						},
-					},
-				},
-				"streamSettings": streamSettings,
-			},
-		},
+		"outbounds": []map[string]any{outbound},
 	}
 
 	raw, err := json.Marshal(xrayJSON)

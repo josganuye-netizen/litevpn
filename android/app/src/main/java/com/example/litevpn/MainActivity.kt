@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var cardProxy: LinearLayout
     private lateinit var tvProxySub: TextView
     private var activeTab = "dnstt"
+    private var activeProtocol = "vless"
     private var dnsttUuidBuf = ""
     private var dnsttWsPathBuf = "/ws"
     private var dnsttWsHostBuf = ""
@@ -662,6 +663,7 @@ class MainActivity : Activity() {
         etSni.setText(p.sni)
         etPayload.setText(p.payload)
         etProxyHost.setText(p.proxyHost)
+        activeProtocol = p.normalizedProtocol()
         updatePayloadProxyCards()
     }
 
@@ -917,7 +919,8 @@ class MainActivity : Activity() {
             autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
             reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30),
             darkTheme = isDarkTheme(),
-            activeMode = activeTab
+            activeMode = activeTab,
+            protocol = activeProtocol
         )
     }
 
@@ -1016,6 +1019,7 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_SNI, p.sni)
             .putExtra(LiteVpnService.EXTRA_PAYLOAD, p.payload)
             .putExtra(LiteVpnService.EXTRA_PROXY_HOST, p.proxyHost)
+            .putExtra(LiteVpnService.EXTRA_PROTOCOL, p.normalizedProtocol())
         startForegroundService(i)
     }
 

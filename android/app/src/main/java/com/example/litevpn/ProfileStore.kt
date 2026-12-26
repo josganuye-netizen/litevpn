@@ -30,9 +30,12 @@ data class TunnelProfile(
     val autoPingHost: String = "cp.cloudflare.com",
     val reconnectDelaySec: Int = 3,
     val darkTheme: Boolean = true,
-    val activeMode: String = "dnstt"
+    val activeMode: String = "dnstt",
+    val protocol: String = "vless"
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
+
+    fun normalizedProtocol(): String = protocol.trim().lowercase(Locale.ROOT).let { if (it in setOf("vmess", "trojan", "vless")) it else "vless" }
 
     fun toCoreJson(resolverAddr: String): String {
         val dns = JSONObject()
@@ -53,6 +56,7 @@ data class TunnelProfile(
             }
         }
         val vless = JSONObject()
+            .put("protocol", normalizedProtocol())
             .put("address", if (isDirect) vlessAddress.trim() else "127.0.0.1")
             .put("port", if (isDirect) safePort else 443)
             .put("uuid", uuid.trim())
@@ -111,7 +115,8 @@ object ProfileStore {
             autoPingHost = (sp.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
             reconnectDelaySec = sp.getInt("reconnect_delay", 3).coerceIn(1, 30),
             darkTheme = sp.getBoolean("dark_theme", true),
-            activeMode = sp.getString("active_mode", "") ?: ""
+            activeMode = sp.getString("active_mode", "") ?: "",
+            protocol = sp.getString("protocol", "vless") ?: "vless"
         )
     }
 
@@ -138,11 +143,11 @@ object ProfileStore {
             .putString("proxy_host", p.proxyHost.trim())
             .putBoolean("auto_ping_enabled", p.autoPingEnabled)
             .putInt("auto_ping_interval_sec", interval)
-            .putInt("auto_ping_interval_sec", interval)
             .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
             .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
             .putBoolean("dark_theme", p.darkTheme)
             .putString("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
+            .putString("protocol", p.normalizedProtocol())
             .apply()
     }
 
@@ -329,6 +334,7 @@ object ProfileStore {
         .put("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
         .put("dark_theme", p.darkTheme)
         .put("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
+        .put("protocol", p.normalizedProtocol())
 
     private fun profileFromJson(o: JSONObject): TunnelProfile = TunnelProfile(
         domain = o.optString("domain", ""),
@@ -354,6 +360,7 @@ object ProfileStore {
         autoPingHost = o.optString("auto_ping_host", "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
         reconnectDelaySec = o.optInt("reconnect_delay", 3).coerceIn(1, 30),
         darkTheme = o.optBoolean("dark_theme", true),
-        activeMode = o.optString("active_mode", "dnstt")
+        activeMode = o.optString("active_mode", "dnstt"),
+        protocol = o.optString("protocol", "vless")
     )
 }
