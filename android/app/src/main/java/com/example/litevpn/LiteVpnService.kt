@@ -52,6 +52,16 @@ class LiteVpnService : VpnService() {
         const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_PROXY_HOST = "proxy_host"
         const val EXTRA_PROTOCOL = "protocol"
+        const val EXTRA_ACTIVE_MODE = "active_mode"
+        const val EXTRA_SSH_HOST = "ssh_host"
+        const val EXTRA_SSH_PORT = "ssh_port"
+        const val EXTRA_SSH_USER = "ssh_user"
+        const val EXTRA_SSH_PASSWORD = "ssh_password"
+        const val EXTRA_SSH_MODE = "ssh_mode"
+        const val EXTRA_SSH_SNI = "ssh_sni"
+        const val EXTRA_SSH_WS_HOST = "ssh_ws_host"
+        const val EXTRA_SSH_WS_PATH = "ssh_ws_path"
+        const val EXTRA_SSH_PAYLOAD = "ssh_payload"
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_RUNNING = "running"
 
@@ -118,7 +128,17 @@ class LiteVpnService : VpnService() {
                     sni = intent.getStringExtra(EXTRA_SNI) ?: "",
                     payload = intent.getStringExtra(EXTRA_PAYLOAD) ?: "",
                     proxyHost = intent.getStringExtra(EXTRA_PROXY_HOST) ?: "",
-                    protocol = intent.getStringExtra(EXTRA_PROTOCOL) ?: "vless"
+                    protocol = intent.getStringExtra(EXTRA_PROTOCOL) ?: "vless",
+                    activeMode = intent.getStringExtra(EXTRA_ACTIVE_MODE) ?: "dnstt",
+                    sshHost = intent.getStringExtra(EXTRA_SSH_HOST) ?: "",
+                    sshPort = intent.getIntExtra(EXTRA_SSH_PORT, 443).takeIf { it in 1..65535 } ?: 443,
+                    sshUser = intent.getStringExtra(EXTRA_SSH_USER) ?: "",
+                    sshPassword = intent.getStringExtra(EXTRA_SSH_PASSWORD) ?: "",
+                    sshMode = intent.getStringExtra(EXTRA_SSH_MODE) ?: "wss",
+                    sshSni = intent.getStringExtra(EXTRA_SSH_SNI) ?: "",
+                    sshWsHost = intent.getStringExtra(EXTRA_SSH_WS_HOST) ?: "",
+                    sshWsPath = intent.getStringExtra(EXTRA_SSH_WS_PATH) ?: "/",
+                    sshPayload = intent.getStringExtra(EXTRA_SSH_PAYLOAD) ?: ""
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)
@@ -127,7 +147,13 @@ class LiteVpnService : VpnService() {
                 sessionStartedAt = System.currentTimeMillis()
                 startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
                 publishStatus("Menghubungkan...", true)
-                if (profile.domain.isBlank() && profile.vlessAddress.isNotBlank()) {
+                if (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) {
+                    LogStore.append(
+                        this, "SVC",
+                        "START mode=ssh/${profile.sshMode} addr=${profile.sshHost}:${profile.sshPort} " +
+                            "user=${profile.sshUser} sni=${profile.sshSni} host=${profile.sshWsHost} path=${profile.sshWsPath}"
+                    )
+                } else if (profile.domain.isBlank() && profile.vlessAddress.isNotBlank()) {
                     LogStore.append(
                         this, "SVC",
                         "START mode=direct addr=${profile.vlessAddress}:${profile.vlessPort} " +
@@ -167,7 +193,7 @@ class LiteVpnService : VpnService() {
         killCore()
         if (!canContinue(seq)) return
 
-        val isDirectVless = profile.domain.isBlank() && profile.vlessAddress.isNotBlank()
+        val isDirectVless = (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) || (profile.domain.isBlank() && profile.vlessAddress.isNotBlank())
         val res = if (isDirectVless) {
             LogStore.append(this, "VLESS", "Mode direct: ${profile.vlessAddress}:${profile.vlessPort} (payload=${profile.payload.isNotBlank()})")
             null
@@ -428,7 +454,7 @@ class LiteVpnService : VpnService() {
                     Thread.sleep(500)
                     if (!canContinue(seq)) return@execute
                     killCore()
-                    val isDirect = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+                    val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank()) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
                     val res = if (isDirect) {
                         LogStore.append(this@LiteVpnService, "NET", "Reconnect direct ${p.vlessAddress}:${p.vlessPort}")
                         null
@@ -483,6 +509,9 @@ class LiteVpnService : VpnService() {
     private data class PingResult(val ok: Boolean, val ms: Long, val code: Int, val detail: String)
 
     private fun directLabel(p: TunnelProfile): String {
+        if (p.activeMode == "ssh") {
+            return "ssh | ${p.sshHost}:${p.sshPort} | ${p.sshMode}"
+        }
         val tag = when {
             p.payload.isNotBlank() -> "payload"
             p.tls -> "tls"
@@ -525,7 +554,7 @@ class LiteVpnService : VpnService() {
             if (!canContinue(seq)) return@execute
             LogStore.append(this@LiteVpnService, "NET", "Auto-restart core dimulai...")
             killCore()
-            val isDirect = p.domain.isBlank() && p.vlessAddress.isNotBlank()
+            val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank()) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
             val cm = getSystemService(ConnectivityManager::class.java)
             val net = cm?.activeNetwork
             val res = if (isDirect) {

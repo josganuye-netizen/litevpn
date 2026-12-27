@@ -32,7 +32,16 @@ data class TunnelProfile(
     val darkTheme: Boolean = true,
     val activeMode: String = "dnstt",
     val protocol: String = "vless",
-    val network: String = "ws"
+    val network: String = "ws",
+    val sshHost: String = "",
+    val sshPort: Int = 443,
+    val sshUser: String = "",
+    val sshPassword: String = "",
+    val sshMode: String = "wss",
+    val sshSni: String = "",
+    val sshWsHost: String = "",
+    val sshWsPath: String = "/",
+    val sshPayload: String = ""
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -71,12 +80,35 @@ data class TunnelProfile(
             .put("proxy_host", proxyHost.trim())
             .put("network", normalizedNetwork())
 
-        return JSONObject()
+        val root = JSONObject()
             .put("socks_listen", "127.0.0.1:10808")
             .put("profile", preset)
             .put("dns", dns)
             .put("vless", vless)
-            .toString()
+
+        if (activeMode == "ssh" && sshHost.isNotBlank()) {
+            val safeSshPort = if (sshPort in 1..65535) sshPort else 443
+            val safeSshPath = sshWsPath.trim().let {
+                when {
+                    it.isEmpty() -> "/"
+                    it.startsWith("/") -> it
+                    else -> "/$it"
+                }
+            }
+            val ssh = JSONObject()
+                .put("host", sshHost.trim())
+                .put("port", safeSshPort)
+                .put("user", sshUser.trim())
+                .put("password", sshPassword)
+                .put("mode", sshMode.trim().lowercase(Locale.ROOT).ifEmpty { "wss" })
+                .put("sni", sshSni.trim())
+                .put("ws_host", sshWsHost.trim())
+                .put("ws_path", safeSshPath)
+                .put("payload", sshPayload)
+            root.put("ssh", ssh)
+        }
+
+        return root.toString()
     }
 }
 
@@ -120,7 +152,16 @@ object ProfileStore {
             reconnectDelaySec = sp.getInt("reconnect_delay", 3).coerceIn(1, 30),
             darkTheme = sp.getBoolean("dark_theme", true),
             activeMode = sp.getString("active_mode", "") ?: "",
-            protocol = sp.getString("protocol", "vless") ?: "vless"
+            protocol = sp.getString("protocol", "vless") ?: "vless",
+            sshHost = sp.getString("ssh_host", "") ?: "",
+            sshPort = sp.getInt("ssh_port", 443).takeIf { it in 1..65535 } ?: 443,
+            sshUser = sp.getString("ssh_user", "") ?: "",
+            sshPassword = sp.getString("ssh_password", "") ?: "",
+            sshMode = sp.getString("ssh_mode", "wss") ?: "wss",
+            sshSni = sp.getString("ssh_sni", "") ?: "",
+            sshWsHost = sp.getString("ssh_ws_host", "") ?: "",
+            sshWsPath = sp.getString("ssh_ws_path", "/") ?: "/",
+            sshPayload = sp.getString("ssh_payload", "") ?: ""
         )
     }
 
@@ -150,14 +191,27 @@ object ProfileStore {
             .putString("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
             .putInt("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
             .putBoolean("dark_theme", p.darkTheme)
-            .putString("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
+            .putString("active_mode", when (p.activeMode) { "xray" -> "xray"; "ssh" -> "ssh"; else -> "dnstt" })
             .putString("protocol", p.normalizedProtocol())
+            .putString("ssh_host", p.sshHost.trim())
+            .putInt("ssh_port", if (p.sshPort in 1..65535) p.sshPort else 443)
+            .putString("ssh_user", p.sshUser.trim())
+            .putString("ssh_password", p.sshPassword)
+            .putString("ssh_mode", p.sshMode.trim().lowercase(Locale.ROOT).ifEmpty { "wss" })
+            .putString("ssh_sni", p.sshSni.trim())
+            .putString("ssh_ws_host", p.sshWsHost.trim())
+            .putString("ssh_ws_path", p.sshWsPath.trim().ifEmpty { "/" })
+            .putString("ssh_payload", p.sshPayload)
             .apply()
     }
 
     fun suggestName(p: TunnelProfile): String {
         val isXray = p.activeMode == "xray" || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
         return when {
+            p.activeMode == "ssh" && p.sshHost.isNotBlank() -> {
+                val port = if (p.sshPort in 1..65535) p.sshPort else 443
+                "SSH ${p.sshMode.uppercase(Locale.ROOT)} • ${p.sshHost.trim()}:$port"
+            }
             isXray && p.vlessAddress.isNotBlank() -> {
                 val port = if (p.vlessPort in 1..65535) p.vlessPort else 443
                 val proto = if (p.tls) "TLS" else "WS"
@@ -174,6 +228,11 @@ object ProfileStore {
 
     fun summary(p: TunnelProfile): String {
         val isXray = p.activeMode == "xray" || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+        if (p.activeMode == "ssh") {
+            val host = p.sshHost.trim().ifBlank { "(kosong)" }
+            val port = if (p.sshPort in 1..65535) p.sshPort else 443
+            return "SSH ${p.sshMode.uppercase(Locale.ROOT)} • $host:$port"
+        }
         return if (isXray) {
             val host = p.vlessAddress.trim().ifBlank { "(kosong)" }
             val port = if (p.vlessPort in 1..65535) p.vlessPort else 443
@@ -242,6 +301,7 @@ object ProfileStore {
         val list = listProfiles(context).toMutableList()
         val mode = when {
             p.activeMode == "xray" -> "xray"
+            p.activeMode == "ssh" -> "ssh"
             p.activeMode == "dnstt" -> "dnstt"
             p.domain.isBlank() && p.vlessAddress.isNotBlank() -> "xray"
             else -> "dnstt"
@@ -264,7 +324,7 @@ object ProfileStore {
         val list = listProfiles(context).toMutableList()
         val idx = list.indexOfFirst { it.id == id }
         if (idx < 0) return null
-        val cleanProfile = p.copy(activeMode = if (p.activeMode == "xray") "xray" else "dnstt")
+        val cleanProfile = p.copy(activeMode = when (p.activeMode) { "xray" -> "xray"; "ssh" -> "ssh"; else -> "dnstt" })
         val updated = list[idx].copy(
             name = newName.trim().ifEmpty { suggestName(cleanProfile) },
             profile = cleanProfile,
@@ -337,8 +397,17 @@ object ProfileStore {
         .put("auto_ping_host", p.autoPingHost.trim().ifBlank { "cp.cloudflare.com" })
         .put("reconnect_delay", p.reconnectDelaySec.coerceIn(1, 30))
         .put("dark_theme", p.darkTheme)
-        .put("active_mode", if (p.activeMode == "xray") "xray" else "dnstt")
+        .put("active_mode", when (p.activeMode) { "xray" -> "xray"; "ssh" -> "ssh"; else -> "dnstt" })
         .put("protocol", p.normalizedProtocol())
+        .put("ssh_host", p.sshHost.trim())
+        .put("ssh_port", if (p.sshPort in 1..65535) p.sshPort else 443)
+        .put("ssh_user", p.sshUser.trim())
+        .put("ssh_password", p.sshPassword)
+        .put("ssh_mode", p.sshMode.trim().lowercase(Locale.ROOT).ifEmpty { "wss" })
+        .put("ssh_sni", p.sshSni.trim())
+        .put("ssh_ws_host", p.sshWsHost.trim())
+        .put("ssh_ws_path", p.sshWsPath.trim().ifEmpty { "/" })
+        .put("ssh_payload", p.sshPayload)
 
     private fun profileFromJson(o: JSONObject): TunnelProfile = TunnelProfile(
         domain = o.optString("domain", ""),
@@ -365,6 +434,15 @@ object ProfileStore {
         reconnectDelaySec = o.optInt("reconnect_delay", 3).coerceIn(1, 30),
         darkTheme = o.optBoolean("dark_theme", true),
         activeMode = o.optString("active_mode", "dnstt"),
-        protocol = o.optString("protocol", "vless")
+        protocol = o.optString("protocol", "vless"),
+        sshHost = o.optString("ssh_host", ""),
+        sshPort = o.optInt("ssh_port", 443).takeIf { it in 1..65535 } ?: 443,
+        sshUser = o.optString("ssh_user", ""),
+        sshPassword = o.optString("ssh_password", ""),
+        sshMode = o.optString("ssh_mode", "wss"),
+        sshSni = o.optString("ssh_sni", ""),
+        sshWsHost = o.optString("ssh_ws_host", ""),
+        sshWsPath = o.optString("ssh_ws_path", "/"),
+        sshPayload = o.optString("ssh_payload", "")
     )
 }

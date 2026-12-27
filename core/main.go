@@ -20,6 +20,7 @@ type Config struct {
 	Profile     string    `json:"profile"`
 	DNS         DNSConfig `json:"dns"`
 	VLESS       VlessCfg  `json:"vless"`
+	SSH         SSHConfig `json:"ssh"`
 	AdBlock     bool      `json:"adblock"`
 }
 
@@ -175,6 +176,35 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if strings.TrimSpace(cfg.SSH.Host) != "" {
+		readyOnce := false
+		onReady := func() {
+			if !readyOnce {
+				readyOnce = true
+				fmt.Printf("READY %s\n", cfg.SocksListen)
+			}
+		}
+		backoff := time.Second
+		for {
+			err := startSSHBridge(ctx, cfg.SocksListen, cfg.SSH, onReady)
+			if ctx.Err() != nil {
+				return
+			}
+			fmt.Printf("WARN ssh putus (%v), auto-reconnect dalam %v...\n", err, backoff)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff < 5*time.Second {
+				backoff *= 2
+				if backoff > 5*time.Second {
+					backoff = 5 * time.Second
+				}
+			}
+		}
+	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

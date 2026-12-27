@@ -163,15 +163,18 @@ func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint str
 	}
 
 	done := make(chan struct{}, 2)
-	pipe := func(dst io.Writer, src io.Reader) {
-		_, _ = io.Copy(dst, src)
+	pipe := func(dir string, dst io.Writer, src io.Reader) {
+		n, perr := io.Copy(dst, src)
+		if logThis {
+			fmt.Printf("[ONERING #%d] %s n=%d err=%v\n", id, dir, n, perr)
+		}
 		if tc, ok := dst.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}
 		done <- struct{}{}
 	}
-	go pipe(remote, client)
-	go pipe(client, remote)
+	go pipe("c2r", remote, client)
+	go pipe("r2c", client, remote)
 	for i := 0; i < 2; i++ {
 		select {
 		case <-ctx.Done():

@@ -83,6 +83,17 @@ class MainActivity : Activity() {
     private var xrayWsHostBuf = ""
     private lateinit var btnTabDnstt: android.widget.Button
     private lateinit var btnTabXray: android.widget.Button
+    private lateinit var btnTabSsh: android.widget.Button
+    private var sshContainer: android.widget.LinearLayout? = null
+    private lateinit var etSshHost: android.widget.EditText
+    private lateinit var etSshPort: android.widget.EditText
+    private lateinit var etSshUser: android.widget.EditText
+    private lateinit var etSshPassword: android.widget.EditText
+    private lateinit var etSshMode: android.widget.EditText
+    private lateinit var etSshSni: android.widget.EditText
+    private lateinit var etSshWsHost: android.widget.EditText
+    private lateinit var etSshWsPath: android.widget.EditText
+    private lateinit var etSshPayload: android.widget.EditText
     private lateinit var dnsttContainer: android.widget.LinearLayout
     private lateinit var dnsttExtraContainer: android.widget.LinearLayout
     private lateinit var xrayContainer: android.widget.LinearLayout
@@ -394,7 +405,12 @@ class MainActivity : Activity() {
             setOnClickListener { switchTab("xray") }
         }
         tabRow.addView(btnTabDnstt, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        btnTabSsh = android.widget.Button(this).apply {
+            text = "SSH"
+            setOnClickListener { switchTab("ssh") }
+        }
         tabRow.addView(btnTabXray, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tabRow.addView(btnTabSsh, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         dnsttContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
         dnsttExtraContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
@@ -1006,6 +1022,15 @@ class MainActivity : Activity() {
             reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30),
             darkTheme = isDarkTheme(),
             activeMode = activeTab,
+            sshHost = if (::etSshHost.isInitialized) etSshHost.text.toString().trim() else "",
+            sshPort = if (::etSshPort.isInitialized) etSshPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443 else 443,
+            sshUser = if (::etSshUser.isInitialized) etSshUser.text.toString().trim() else "",
+            sshPassword = if (::etSshPassword.isInitialized) etSshPassword.text.toString() else "",
+            sshMode = if (::etSshMode.isInitialized) etSshMode.text.toString().trim().lowercase(Locale.ROOT).ifEmpty { "wss" } else "wss",
+            sshSni = if (::etSshSni.isInitialized) etSshSni.text.toString().trim() else "",
+            sshWsHost = if (::etSshWsHost.isInitialized) etSshWsHost.text.toString().trim() else "",
+            sshWsPath = if (::etSshWsPath.isInitialized) etSshWsPath.text.toString().trim().ifEmpty { "/" } else "/",
+            sshPayload = if (::etSshPayload.isInitialized) etSshPayload.text.toString() else ""
             protocol = activeProtocol
         )
     }
@@ -1106,6 +1131,16 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_PAYLOAD, p.payload)
             .putExtra(LiteVpnService.EXTRA_PROXY_HOST, p.proxyHost)
             .putExtra(LiteVpnService.EXTRA_PROTOCOL, p.normalizedProtocol())
+            .putExtra(LiteVpnService.EXTRA_ACTIVE_MODE, activeTab)
+            .putExtra(LiteVpnService.EXTRA_SSH_HOST, p.sshHost)
+            .putExtra(LiteVpnService.EXTRA_SSH_PORT, p.sshPort)
+            .putExtra(LiteVpnService.EXTRA_SSH_USER, p.sshUser)
+            .putExtra(LiteVpnService.EXTRA_SSH_PASSWORD, p.sshPassword)
+            .putExtra(LiteVpnService.EXTRA_SSH_MODE, p.sshMode)
+            .putExtra(LiteVpnService.EXTRA_SSH_SNI, p.sshSni)
+            .putExtra(LiteVpnService.EXTRA_SSH_WS_HOST, p.sshWsHost)
+            .putExtra(LiteVpnService.EXTRA_SSH_WS_PATH, p.sshWsPath)
+            .putExtra(LiteVpnService.EXTRA_SSH_PAYLOAD, p.sshPayload)
         startForegroundService(i)
     }
 
@@ -2267,6 +2302,65 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun ensureSshContainer() {
+        if (sshContainer != null || !::xrayContainer.isInitialized) return
+        val parent = xrayContainer.parent as? android.view.ViewGroup ?: return
+        val saved = ProfileStore.load(this)
+        val lp = android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        fun mkLabel(t: String) = android.widget.TextView(this).apply {
+            text = t
+            textSize = 12f
+            setPadding(0, 12, 0, 4)
+        }
+        fun mkInput(hintText: String, value: String) = android.widget.EditText(this).apply {
+            hint = hintText
+            setText(value)
+            isSingleLine = true
+        }
+        etSshHost = mkInput("SSH Host / Bug Host / IP", saved.sshHost)
+        etSshPort = mkInput("Port (22 / 80 / 443)", if (saved.sshPort == 443) "443" else saved.sshPort.toString()).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        etSshUser = mkInput("Username SSH", saved.sshUser)
+        etSshPassword = mkInput("Password SSH", saved.sshPassword)
+        etSshMode = mkInput("Mode: tcp / tls / ws / wss", saved.sshMode.ifBlank { "wss" })
+        etSshSni = mkInput("SNI (untuk tls/wss)", saved.sshSni)
+        etSshWsHost = mkInput("WS Host Header (opsional)", saved.sshWsHost)
+        etSshWsPath = mkInput("WS Path (default /)", saved.sshWsPath.ifBlank { "/" })
+        etSshPayload = mkInput("Custom Payload (opsional, pakai [crlf])", saved.sshPayload).apply {
+            isSingleLine = false
+            minLines = 2
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            visibility = if (activeTab == "ssh") View.VISIBLE else View.GONE
+            addView(mkLabel("SSH Host / IP"), lp)
+            addView(etSshHost, lp)
+            addView(mkLabel("SSH Port"), lp)
+            addView(etSshPort, lp)
+            addView(mkLabel("Username"), lp)
+            addView(etSshUser, lp)
+            addView(mkLabel("Password"), lp)
+            addView(etSshPassword, lp)
+            addView(mkLabel("Mode (tcp / tls / ws / wss)"), lp)
+            addView(etSshMode, lp)
+            addView(mkLabel("SNI"), lp)
+            addView(etSshSni, lp)
+            addView(mkLabel("WS Host"), lp)
+            addView(etSshWsHost, lp)
+            addView(mkLabel("WS Path"), lp)
+            addView(etSshWsPath, lp)
+            addView(mkLabel("Custom Payload (opsional)"), lp)
+            addView(etSshPayload, lp)
+        }
+        val idx = parent.indexOfChild(xrayContainer)
+        parent.addView(box, if (idx >= 0) idx + 1 else parent.childCount, lp)
+        sshContainer = box
+    }
+
     private fun switchTab(tab: String, persist: Boolean = true, saveCurrent: Boolean = true) {
         if (persist && isVpnLocked()) {
             toastLocked()
@@ -2283,7 +2377,8 @@ class MainActivity : Activity() {
                 dnsttWsHostBuf = etWsHost.text.toString().trim()
             }
         }
-        activeTab = if (tab == "xray") "xray" else "dnstt"
+        activeTab = when (tab) { "xray" -> "xray"; "ssh" -> "ssh"; else -> "dnstt" }
+        ensureSshContainer()
         if (::etUuid.isInitialized && ::etWsPath.isInitialized && ::etWsHost.isInitialized) {
             if (activeTab == "xray") {
                 etUuid.setText(xrayUuidBuf)
@@ -2312,6 +2407,7 @@ class MainActivity : Activity() {
                 dnsttExtraContainer.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
             }
             xrayContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
+            sshContainer?.visibility = if (activeTab == "ssh") View.VISIBLE else View.GONE
             if (::xrayExtraContainer.isInitialized) {
                 xrayExtraContainer.visibility = if (activeTab == "xray") View.VISIBLE else View.GONE
             }
