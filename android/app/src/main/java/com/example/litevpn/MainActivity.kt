@@ -419,28 +419,32 @@ class MainActivity : Activity() {
         fun takeD(v: View?): View? = if (v == null || v in usedD || v.parent != null) null else v.also { usedD.add(it) }
         fun findD(pre: String): View? = toMoveDnstt.firstOrNull { (it as? TextView)?.let { tv -> tv !is EditText && tv.text?.toString()?.startsWith(pre) == true } == true }
         fun wrapSp(sp: Spinner): View {
+            val dSp = isDarkTheme()
+            val spBgHex = if (dSp) "#111827" else "#FFFFFF"
+            val spBorderHex = if (dSp) "#243248" else "#CBD5E1"
+            val spTextHex = if (dSp) "#F1F5F9" else "#0F172A"
             sp.adapter?.let { oldA ->
                 val pos = sp.selectedItemPosition.coerceAtLeast(0); val lst = sp.onItemSelectedListener
                 val items = (0 until oldA.count).map { oldA.getItem(it)?.toString() ?: "" }
                 sp.onItemSelectedListener = null
                 sp.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
                     override fun getView(i: Int, cv: View?, pr: ViewGroup): View = (super.getView(i, cv, pr) as TextView).apply {
-                        textSize = 12f; setTextColor(Color.parseColor("#F1F5F9")); maxLines = 1
+                        textSize = 12f; setTextColor(Color.parseColor(spTextHex)); maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
                         setPadding(dpPx(8), 0, dpPx(22), 0); gravity = android.view.Gravity.CENTER_VERTICAL
                     }
                     override fun getDropDownView(i: Int, cv: View?, pr: ViewGroup): View = (super.getDropDownView(i, cv, pr) as TextView).apply {
-                        textSize = 12f; setTextColor(Color.parseColor("#F1F5F9"))
-                        setBackgroundColor(Color.parseColor("#111827")); setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
+                        textSize = 12f; setTextColor(Color.parseColor(spTextHex))
+                        setBackgroundColor(Color.parseColor(spBgHex)); setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
                     }
                 }
                 if (sp === spQtype) ignoreQtypeSpinner = true
                 sp.setSelection(pos, false); sp.onItemSelectedListener = lst
             }
             sp.minimumHeight = dpPx(34); sp.setPadding(0, 0, 0, 0); sp.background = null
-            sp.setPopupBackgroundDrawable(roundedCard("#111827", "#243248", 8, 1f))
+            sp.setPopupBackgroundDrawable(roundedCard(spBgHex, spBorderHex, 8, 1f))
             return android.widget.FrameLayout(this).apply {
-                background = roundedCard("#111827", "#243248", 8, 1f); minimumHeight = dpPx(34)
+                background = roundedCard(spBgHex, spBorderHex, 8, 1f); minimumHeight = dpPx(34)
                 addView(sp, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(34)))
                 addView(TextView(this@MainActivity).apply {
                     text = "▾"; textSize = 11f; setTextColor(Color.parseColor("#64748B"))
@@ -928,7 +932,41 @@ class MainActivity : Activity() {
         if (txt != lastLogText || forceScroll) {
             val changed = txt != lastLogText
             lastLogText = txt
-            tvLog.text = txt
+            val sb = android.text.SpannableStringBuilder(txt)
+            var lineStart = 0
+            val nLen = txt.length
+            while (lineStart < nLen) {
+                val nl = txt.indexOf('\n', lineStart)
+                val lineEnd = if (nl == -1) nLen else nl
+                val line = txt.substring(lineStart, lineEnd)
+                val upper = line.uppercase(Locale.ROOT)
+                val lineColor = when {
+                    "[ERR]" in upper || "GAGAL" in upper || "ERROR" in upper || "TIMEOUT" in upper -> "#F87171"
+                    "[WARNING]" in upper || "WARN" in upper -> "#FBBF24"
+                    " OK " in upper || "READY" in upper || "AKTIF" in upper -> "#4ADE80"
+                    else -> null
+                }
+                if (lineColor != null) {
+                    sb.setSpan(
+                        android.text.style.ForegroundColorSpan(Color.parseColor(lineColor)),
+                        lineStart, lineEnd,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                } else {
+                    val tagStart = line.indexOf('[')
+                    val tagEnd = if (tagStart >= 0) line.indexOf(']', tagStart) else -1
+                    if (tagStart >= 0 && tagEnd > tagStart) {
+                        sb.setSpan(
+                            android.text.style.ForegroundColorSpan(Color.parseColor("#38BDF8")),
+                            lineStart + tagStart, lineStart + tagEnd + 1,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+                if (nl == -1) break
+                lineStart = nl + 1
+            }
+            tvLog.text = sb
             if (changed || forceScroll) {
                 logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
             }
@@ -1101,7 +1139,7 @@ class MainActivity : Activity() {
 
         val root = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(16))
+            setPadding(dp(12), dp(12), dp(12), dp(10))
             background = android.graphics.drawable.GradientDrawable().apply {
                 val dTheme = isDarkTheme()
                 setColor(Color.parseColor(if (dTheme) "#0F172A" else "#FFFFFF"))
@@ -1121,7 +1159,7 @@ class MainActivity : Activity() {
             text = "Kelola konfigurasi, jaringan & reset"
             setTextColor(Color.parseColor(if (dTheme) "#94A3B8" else "#475569"))
             textSize = 11.5f
-            setPadding(0, dp(2), 0, dp(8))
+            setPadding(0, dp(1), 0, dp(4))
         })
 
         val scroll = android.widget.ScrollView(ctx).apply {
@@ -1129,6 +1167,15 @@ class MainActivity : Activity() {
         }
         val listWrap = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
+        }
+
+        fun blendColor(baseHex: String, accentHex: String, ratio: Float): Int {
+            val base = Color.parseColor(baseHex)
+            val acc = Color.parseColor(accentHex)
+            val r = (Color.red(base) * (1f - ratio) + Color.red(acc) * ratio).toInt().coerceIn(0, 255)
+            val g = (Color.green(base) * (1f - ratio) + Color.green(acc) * ratio).toInt().coerceIn(0, 255)
+            val b = (Color.blue(base) * (1f - ratio) + Color.blue(acc) * ratio).toInt().coerceIn(0, 255)
+            return Color.rgb(r, g, b)
         }
 
         var gridRow: android.widget.LinearLayout? = null
@@ -1140,9 +1187,9 @@ class MainActivity : Activity() {
             listWrap.addView(android.widget.TextView(ctx).apply {
                 text = label
                 setTextColor(Color.parseColor(if (dTheme) "#64748B" else "#475569"))
-                textSize = 10.5f
+                textSize = 9.5f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(dp(2), dp(6), 0, dp(3))
+                setPadding(dp(2), dp(4), 0, dp(2))
             })
         }
 
@@ -1154,10 +1201,28 @@ class MainActivity : Activity() {
             bgHex: String = "#151D30",
             onClick: () -> Unit
         ) {
-            val useBg = if (!dTheme && bgHex == "#151D30") "#F1F5F9" else bgHex
-            val useTitle = if (!dTheme && titleHex == "#E2E8F0") "#0F172A" else titleHex
-            val useDesc = if (dTheme) "#94A3B8" else "#475569"
-            val useAccent = if (!dTheme && accentHex == "#2B3A55") "#CBD5E1" else accentHex
+            val isDanger = bgHex != "#151D30"
+            val effectiveAccent = when {
+                isDanger -> if (dTheme) "#EF4444" else "#DC2626"
+                !dTheme && accentHex == "#2B3A55" -> "#64748B"
+                else -> accentHex
+            }
+            val cardBgColor = if (dTheme) {
+                blendColor("#0F172A", effectiveAccent, if (isDanger) 0.24f else 0.16f)
+            } else {
+                blendColor("#FFFFFF", effectiveAccent, if (isDanger) 0.10f else 0.08f)
+            }
+            val cardTitleColor = when {
+                dTheme && isDanger -> Color.parseColor("#FCA5A5")
+                dTheme -> Color.parseColor(if (titleHex == "#E2E8F0") "#F1F5F9" else titleHex)
+                isDanger -> Color.parseColor("#991B1B")
+                else -> blendColor("#0F172A", effectiveAccent, 0.35f)
+            }
+            val cardDescColor = when {
+                dTheme -> Color.parseColor("#CBD5E1")
+                isDanger -> Color.parseColor("#7F1D1D")
+                else -> Color.parseColor("#334155")
+            }
 
             val isFirstCol = (gridRow == null || gridCount >= 2)
             if (isFirstCol) {
@@ -1168,7 +1233,7 @@ class MainActivity : Activity() {
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply {
-                        bottomMargin = dp(6)
+                        bottomMargin = dp(4)
                     }
                 }
                 listWrap.addView(row)
@@ -1178,20 +1243,20 @@ class MainActivity : Activity() {
 
             val card = android.widget.LinearLayout(ctx).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(dp(8), dp(6), dp(8), dp(6))
                 isClickable = true
                 isFocusable = true
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.parseColor(useBg))
-                    cornerRadius = dp(10).toFloat()
-                    setStroke(dp(1), Color.parseColor(useAccent))
+                    setColor(cardBgColor)
+                    cornerRadius = dp(9).toFloat()
+                    setStroke(dp(1), Color.parseColor(effectiveAccent))
                 }
                 layoutParams = android.widget.LinearLayout.LayoutParams(
                     0,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                     1f
                 ).apply {
-                    if (gridCount == 0) rightMargin = dp(3) else leftMargin = dp(3)
+                    if (gridCount == 0) rightMargin = dp(2) else leftMargin = dp(2)
                 }
                 setOnClickListener {
                     dialog.dismiss()
@@ -1200,19 +1265,19 @@ class MainActivity : Activity() {
             }
             card.addView(android.widget.TextView(ctx).apply {
                 text = title
-                setTextColor(Color.parseColor(useTitle))
-                textSize = 12.5f
+                setTextColor(cardTitleColor)
+                textSize = 11.5f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             })
             card.addView(android.widget.TextView(ctx).apply {
                 text = desc
-                setTextColor(Color.parseColor(useDesc))
-                textSize = 10.5f
-                maxLines = 2
+                setTextColor(cardDescColor)
+                textSize = 9.5f
+                maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(0, dp(2), 0, 0)
+                setPadding(0, dp(1), 0, 0)
             })
             gridRow?.addView(card)
             gridCount++
