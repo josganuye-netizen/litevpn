@@ -1251,6 +1251,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
         val autoPingOn = prefs.getBoolean("auto_ping_enabled", true)
         var adblockOn = prefs.getBoolean("adblock_enabled", false)
+        val currentNet = (prefs.getString("xray_network", "ws") ?: "ws").trim().lowercase(Locale.ROOT)
         val bypassCount = (prefs.getString("bypass_apps", "") ?: "")
             .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().size
         val autoPingSec = prefs.getInt("auto_ping_interval_sec", 30)
@@ -1523,6 +1524,27 @@ class MainActivity : Activity() {
             if (autoPingOn) "Aktif (${autoPingSec}s) • ketuk untuk atur / ping manual" else "Nonaktif • ketuk untuk aktifkan / ping manual",
             accentHex = "#06B6D4"
         ) { showAutoPingDialog() }
+        addItem(
+            "Transport Xray",
+            "Aktif: ${currentNet.uppercase(Locale.ROOT)} • ketuk untuk ganti (WS / HTTPUpgrade / gRPC)",
+            accentHex = "#8B5CF6"
+        ) {
+            val opts = arrayOf("ws", "httpupgrade", "grpc")
+            val labels = arrayOf("WebSocket (WS) - default", "HTTPUpgrade (ringan)", "gRPC (HTTP/2)")
+            val curIdx = opts.indexOf(currentNet).coerceAtLeast(0)
+            AlertDialog.Builder(ctx)
+                .setTitle("Transport Xray")
+                .setSingleChoiceItems(labels, curIdx) { d, which ->
+                    val picked = opts[which]
+                    prefs.edit().putString("xray_network", picked).apply()
+                    Toast.makeText(ctx, "Transport: ${picked.uppercase(Locale.ROOT)} (restart VPN untuk menerapkan)", Toast.LENGTH_SHORT).show()
+                    d.dismiss()
+                    dialog.dismiss()
+                    showSettingsDialog()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        }
         addItem(
             "AdBlock Iklan",
             if (adblockOn) "Aktif • blokir domain iklan/tracker ringan" else "Nonaktif • ketuk untuk mengaktifkan",

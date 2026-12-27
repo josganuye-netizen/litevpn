@@ -20,6 +20,8 @@ import (
 	_ "github.com/xtls/xray-core/proxy/vmess/outbound"
 	_ "github.com/xtls/xray-core/transport/internet/tcp"
 	_ "github.com/xtls/xray-core/transport/internet/tls"
+	_ "github.com/xtls/xray-core/transport/internet/grpc"
+	_ "github.com/xtls/xray-core/transport/internet/httpupgrade"
 	_ "github.com/xtls/xray-core/transport/internet/websocket"
 
 	"github.com/xtls/xray-core/core"
@@ -82,7 +84,12 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 		}
 		tlsSettings = map[string]any{
 			"serverName":  serverName,
-			"alpn":        []string{"http/1.1"},
+			"alpn": func() []string {
+				if strings.EqualFold(strings.TrimSpace(v.Network), "grpc") {
+					return []string{"h2"}
+				}
+				return []string{"http/1.1"}
+			}(),
 			"fingerprint": "chrome",
 		}
 		certNames := []string{}
@@ -108,17 +115,34 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 		}
 	}
 
-	wsSettings := map[string]any{
-		"path": wsPath,
+	netType := strings.ToLower(strings.TrimSpace(v.Network))
+	if netType == "" {
+		netType = "ws"
 	}
-	if wsHost != "" {
-		wsSettings["host"] = wsHost
-	}
-
 	streamSettings := map[string]any{
-		"network":    "ws",
-		"security":   security,
-		"wsSettings": wsSettings,
+		"network":  netType,
+		"security": security,
+	}
+	switch netType {
+	case "httpupgrade":
+		huSettings := map[string]any{"path": wsPath}
+		if wsHost != "" {
+			huSettings["host"] = wsHost
+		}
+		streamSettings["httpupgradeSettings"] = huSettings
+	case "grpc":
+		svcName := strings.TrimPrefix(wsPath, "/")
+		streamSettings["grpcSettings"] = map[string]any{
+			"serviceName": svcName,
+			"multiMode":   false,
+		}
+	default:
+		streamSettings["network"] = "ws"
+		wsSettings := map[string]any{"path": wsPath}
+		if wsHost != "" {
+			wsSettings["host"] = wsHost
+		}
+		streamSettings["wsSettings"] = wsSettings
 	}
 	if tlsSettings != nil {
 		streamSettings["tlsSettings"] = tlsSettings

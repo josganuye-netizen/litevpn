@@ -43,6 +43,7 @@ type VlessCfg struct {
 	TLS       bool   `json:"tls"`
 	Payload   string `json:"payload"`
 	ProxyHost string `json:"proxy_host"`
+	Network   string `json:"network"`
 }
 
 type Preset struct {

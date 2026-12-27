@@ -31,11 +31,14 @@ data class TunnelProfile(
     val reconnectDelaySec: Int = 3,
     val darkTheme: Boolean = true,
     val activeMode: String = "dnstt",
-    val protocol: String = "vless"
+    val protocol: String = "vless",
+    val network: String = "ws"
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
     fun normalizedProtocol(): String = protocol.trim().lowercase(Locale.ROOT).let { if (it in setOf("vmess", "trojan", "vless")) it else "vless" }
+
+    fun normalizedNetwork(): String = network.trim().lowercase(Locale.ROOT).let { if (it in setOf("ws", "httpupgrade", "grpc")) it else "ws" }
 
     fun toCoreJson(resolverAddr: String): String {
         val dns = JSONObject()
@@ -66,6 +69,7 @@ data class TunnelProfile(
             .put("tls", if (isDirect) tls else false)
             .put("payload", payload)
             .put("proxy_host", proxyHost.trim())
+            .put("network", normalizedNetwork())
 
         return JSONObject()
             .put("socks_listen", "127.0.0.1:10808")

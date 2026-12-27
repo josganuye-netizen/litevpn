@@ -124,6 +124,7 @@ class LiteVpnService : VpnService() {
                 stopRequested.set(false)
                 running.set(true)
                 activeProfile = profile
+                sessionStartedAt = System.currentTimeMillis()
                 startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
                 publishStatus("Menghubungkan...", true)
                 if (profile.domain.isBlank() && profile.vlessAddress.isNotBlank()) {
@@ -311,11 +312,18 @@ class LiteVpnService : VpnService() {
         val proc = pb.start()
         coreProc = proc
 
-        val adblockEnabled = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
-            .getBoolean("adblock_enabled", false)
+        val sp = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        val adblockEnabled = sp.getBoolean("adblock_enabled", false)
+        val xrayNet = (sp.getString("xray_network", "ws") ?: "ws").trim().lowercase(java.util.Locale.ROOT)
         val baseJson = profile.toCoreJson(resolverAddr)
         val json = try {
-            org.json.JSONObject(baseJson).put("adblock", adblockEnabled).toString()
+            val obj = org.json.JSONObject(baseJson)
+            obj.put("adblock", adblockEnabled)
+            val vObj = obj.optJSONObject("vless")
+            if (vObj != null && xrayNet in setOf("ws", "httpupgrade", "grpc")) {
+                vObj.put("network", xrayNet)
+            }
+            obj.toString()
         } catch (_: Throwable) {
             baseJson
         }
@@ -509,6 +517,7 @@ class LiteVpnService : VpnService() {
     }
 
     @Volatile private var lastAutoRestartAt: Long = 0L
+    @Volatile private var sessionStartedAt: Long = 0L
 
     private fun triggerAutoRestart(seq: Long) {
         val p = activeProfile ?: return
@@ -838,13 +847,18 @@ class LiteVpnService : VpnService() {
             this, 1, Intent(this, LiteVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return Notification.Builder(this, CH_ID)
+        val nb = Notification.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_stat_joos)
             .setContentTitle("JOOS LITE VPN")
             .setContentText(text)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
             .setOngoing(true)
-            .build()
+        if (text.startsWith("Aktif") && sessionStartedAt > 0L) {
+            nb.setShowWhen(true)
+                .setWhen(sessionStartedAt)
+                .setUsesChronometer(true)
+        }
+        return nb.build()
     }
 }
