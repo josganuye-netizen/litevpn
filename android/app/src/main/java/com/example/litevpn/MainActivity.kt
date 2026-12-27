@@ -721,7 +721,7 @@ class MainActivity : Activity() {
         dlgWrap.addView(inputBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         dlgWrap.addView(cbClearOld, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpPx(6) })
         dlgWrap.addView(cbSaveList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpPx(2) })
-        val dialog = AlertDialog.Builder(this)
+        val dialog = themedDialog(this)
             .setTitle("Impor Link / Konfigurasi")
             .setView(dlgWrap)
             .setNeutralButton("Tempel", null)
@@ -1378,7 +1378,7 @@ class MainActivity : Activity() {
             wrap.addView(cbAuto)
             wrap.addView(lblInt)
             wrap.addView(etInt)
-            AlertDialog.Builder(ctx)
+            themedDialog(ctx)
                 .setTitle("Auto Ping")
                 .setView(wrap)
                 .setNeutralButton("Ping Sekarang") { _, _ -> triggerManualPing() }
@@ -1416,7 +1416,7 @@ class MainActivity : Activity() {
                 }
                 wrap.addView(lbl)
                 wrap.addView(etName)
-                AlertDialog.Builder(ctx)
+                themedDialog(ctx)
                     .setTitle("Simpan Profil Baru")
                     .setView(wrap)
                     .setPositiveButton("Simpan") { _, _ ->
@@ -1440,7 +1440,7 @@ class MainActivity : Activity() {
                     isSingleLine = true
                 }
                 wrap.addView(etName)
-                AlertDialog.Builder(ctx)
+                themedDialog(ctx)
                     .setTitle("Ganti Nama Profil")
                     .setView(wrap)
                     .setPositiveButton("Simpan") { _, _ ->
@@ -1462,7 +1462,7 @@ class MainActivity : Activity() {
                     "Ganti Nama",
                     "Hapus"
                 )
-                AlertDialog.Builder(ctx)
+                themedDialog(ctx)
                     .setTitle(sp.name)
                     .setItems(actions) { _, which ->
                         when (which) {
@@ -1501,7 +1501,7 @@ class MainActivity : Activity() {
                             }
                             2 -> showRenameProfileDialog(sp)
                             3 -> {
-                                AlertDialog.Builder(ctx)
+                                themedDialog(ctx)
                                     .setTitle("Hapus Profil")
                                     .setMessage("Hapus akun \"${sp.name}\"?")
                                     .setPositiveButton("Hapus") { _, _ ->
@@ -1520,7 +1520,7 @@ class MainActivity : Activity() {
 
             val list = ProfileStore.listProfiles(ctx)
             val activeId = ProfileStore.getActiveProfileId(ctx)
-            val builder = AlertDialog.Builder(ctx)
+            val builder = themedDialog(ctx)
                 .setTitle("Kelola Profil (${list.size})")
 
             if (list.isEmpty()) {
@@ -1557,7 +1557,7 @@ class MainActivity : Activity() {
                         "Kosongkan Form (Akun Baru)",
                         "Impor Link ke Daftar"
                     )
-                    AlertDialog.Builder(ctx)
+                    themedDialog(ctx)
                         .setTitle("Aksi Profil")
                         .setItems(extras) { _, which ->
                             when (which) {
@@ -1605,7 +1605,7 @@ class MainActivity : Activity() {
             }
             wrap.addView(lbl)
             wrap.addView(etTo)
-            AlertDialog.Builder(ctx)
+            themedDialog(ctx)
                 .setTitle("Timeout Kustom")
                 .setView(wrap)
                 .setPositiveButton("Simpan") { _, _ ->
@@ -1631,7 +1631,7 @@ class MainActivity : Activity() {
             val opts = arrayOf("ws", "httpupgrade", "grpc")
             val labels = arrayOf("WebSocket (WS) - default", "HTTPUpgrade (ringan)", "gRPC (HTTP/2)")
             val curIdx = opts.indexOf(currentNet).coerceAtLeast(0)
-            AlertDialog.Builder(ctx)
+            themedDialog(ctx)
                 .setTitle("Transport Xray")
                 .setSingleChoiceItems(labels, curIdx) { d, which ->
                     val picked = opts[which]
@@ -1677,7 +1677,7 @@ class MainActivity : Activity() {
             }
             val labels = apps.map { "${it.first}\n${it.second}" }.toTypedArray()
             val checked = BooleanArray(apps.size) { i -> savedSet.contains(apps[i].second) }
-            AlertDialog.Builder(ctx)
+            themedDialog(ctx)
                 .setTitle("Bypass Aplikasi (Split Tunnel)")
                 .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                     checked[which] = isChecked
@@ -2338,6 +2338,14 @@ class MainActivity : Activity() {
     private fun isDarkTheme(): Boolean =
         getSharedPreferences("litevpn_profile", MODE_PRIVATE).getBoolean("dark_theme", true)
 
+    private fun themedDialog(c: android.content.Context = this): AlertDialog.Builder {
+        val style = if (isDarkTheme())
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        else
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        return AlertDialog.Builder(c, style)
+    }
+
     private fun toggleTheme() {
         val next = !isDarkTheme()
         getSharedPreferences("litevpn_profile", MODE_PRIVATE).edit().putBoolean("dark_theme", next).apply()
@@ -2488,7 +2496,7 @@ class MainActivity : Activity() {
             "Salin Base64 (Ringkas)",
             "Bagikan JSON (WA / Telegram)"
         )
-        AlertDialog.Builder(this)
+        themedDialog(this)
             .setTitle("Export / Bagikan Config")
             .setItems(options) { _, which ->
                 when (which) {
