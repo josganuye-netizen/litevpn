@@ -94,6 +94,8 @@ class MainActivity : Activity() {
     private lateinit var etSshWsHost: android.widget.EditText
     private lateinit var etSshWsPath: android.widget.EditText
     private lateinit var etSshPayload: android.widget.EditText
+    private lateinit var etSshProxyHost: android.widget.EditText
+    private lateinit var etSshProxyPort: android.widget.EditText
     private lateinit var dnsttContainer: android.widget.LinearLayout
     private lateinit var dnsttExtraContainer: android.widget.LinearLayout
     private lateinit var xrayContainer: android.widget.LinearLayout
@@ -1031,6 +1033,8 @@ class MainActivity : Activity() {
             sshWsHost = if (::etSshWsHost.isInitialized) etSshWsHost.text.toString().trim() else "",
             sshWsPath = if (::etSshWsPath.isInitialized) etSshWsPath.text.toString().trim().ifEmpty { "/" } else "/",
             sshPayload = if (::etSshPayload.isInitialized) etSshPayload.text.toString() else "",
+            sshProxyHost = if (::etSshProxyHost.isInitialized) etSshProxyHost.text.toString().trim() else "",
+            sshProxyPort = if (::etSshProxyPort.isInitialized) etSshProxyPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0 else 0,
             protocol = activeProtocol
         )
     }
@@ -1141,6 +1145,8 @@ class MainActivity : Activity() {
             .putExtra(LiteVpnService.EXTRA_SSH_WS_HOST, p.sshWsHost)
             .putExtra(LiteVpnService.EXTRA_SSH_WS_PATH, p.sshWsPath)
             .putExtra(LiteVpnService.EXTRA_SSH_PAYLOAD, p.sshPayload)
+            .putExtra(LiteVpnService.EXTRA_SSH_PROXY_HOST, p.sshProxyHost)
+            .putExtra(LiteVpnService.EXTRA_SSH_PROXY_PORT, p.sshProxyPort)
         startForegroundService(i)
     }
 
@@ -2366,6 +2372,10 @@ class MainActivity : Activity() {
         }
         etSshUser = mkInput("username", saved.sshUser)
         etSshPassword = mkInput("password", saved.sshPassword)
+        etSshProxyHost = mkInput("opsional (bug / IP proxy)", saved.sshProxyHost)
+        etSshProxyPort = mkInput("80 / 443", if (saved.sshProxyPort in 1..65535) saved.sshProxyPort.toString() else "").apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
         etSshSni = mkInput("opsional", saved.sshSni)
         etSshWsHost = mkInput("opsional", saved.sshWsHost)
         etSshWsPath = mkInput("/", saved.sshWsPath.ifBlank { "/" })
@@ -2449,6 +2459,19 @@ class MainActivity : Activity() {
                 android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
         }
+        val rowProxyPort = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(
+                wrapField("Proxy (opsional)", etSshProxyHost),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 2.6f).apply {
+                    rightMargin = dp(6)
+                }
+            )
+            addView(
+                wrapField("Proxy Port", etSshProxyPort),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
 
         val rowAdvHost = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
@@ -2516,6 +2539,8 @@ class MainActivity : Activity() {
             var port: Int? = null
             var user = ""
             var pass = ""
+            var proxyHost = ""
+            var proxyPort: Int? = null
             var mode = ""
             var sni = ""
             var wsHost = ""
@@ -2581,6 +2606,19 @@ class MainActivity : Activity() {
                             "path", "ws_path", "wspath" -> if (v.isNotEmpty()) wsPath = v
                             "mode", "type", "transport" -> if (v in setOf("wss", "ws", "tls", "tcp")) mode = v
                             "payload" -> if (v.isNotEmpty()) payload = v
+                            "proxy", "proxy_host", "proxyhost" -> {
+                                if (v.isNotEmpty()) {
+                                    if (':' in v && !v.startsWith("[")) {
+                                        proxyHost = v.substringBeforeLast(':')
+                                        if (proxyPort == null) proxyPort = v.substringAfterLast(':').toIntOrNull()?.takeIf { it in 1..65535 }
+                                    } else {
+                                        proxyHost = v
+                                    }
+                                }
+                            }
+                            "proxy_port", "proxyport" -> {
+                                proxyPort = v.toIntOrNull()?.takeIf { it in 1..65535 }
+                            }
                         }
                     }
                 }
@@ -2628,6 +2666,21 @@ class MainActivity : Activity() {
                         k in setOf("port", "ssh port", "port ws", "port wss", "port ssl", "port tls") -> {
                             if (port == null) port = v.takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
                         }
+                        k in setOf("proxy", "proxy host", "proxy_host", "proxyhost", "remote proxy") -> {
+                            if (proxyHost.isEmpty()) {
+                                if (':' in v && !v.startsWith("[")) {
+                                    proxyHost = v.substringBeforeLast(':').trim()
+                                    if (proxyPort == null) {
+                                        proxyPort = v.substringAfterLast(':').takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
+                                    }
+                                } else {
+                                    proxyHost = v
+                                }
+                            }
+                        }
+                        k in setOf("proxy port", "proxy_port", "proxyport") -> {
+                            if (proxyPort == null) proxyPort = v.takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
+                        }
                         k in setOf("user", "username", "usr") -> if (user.isEmpty()) user = v
                         k in setOf("pass", "password", "pwd") -> if (pass.isEmpty()) pass = v
                         k in setOf("sni", "bug", "servername") -> if (sni.isEmpty()) sni = v
@@ -2665,6 +2718,8 @@ class MainActivity : Activity() {
             etSshPort.setText(finalPort.toString())
             if (user.isNotEmpty()) etSshUser.setText(user)
             if (pass.isNotEmpty()) etSshPassword.setText(pass)
+            if (proxyHost.isNotEmpty()) etSshProxyHost.setText(proxyHost)
+            if (proxyPort != null) etSshProxyPort.setText(proxyPort.toString())
             if (sni.isNotEmpty()) etSshSni.setText(sni)
             if (wsHost.isNotEmpty()) etSshWsHost.setText(wsHost)
             if (wsPath.isNotEmpty()) etSshWsPath.setText(if (wsPath.startsWith("/")) wsPath else "/$wsPath")
@@ -2737,6 +2792,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(2), 0, dp(4))
             addView(rowHostPort, mw)
             addView(rowAuth, rowGap)
+            addView(rowProxyPort, rowGap)
             addView(modeRow, rowGap)
             addView(etSshMode)
             addView(actionRow, rowGap)
@@ -2777,6 +2833,7 @@ class MainActivity : Activity() {
             }
         }
         if (::sharedVlessContainer.isInitialized) {
+            sharedVlessContainer.visibility = if (activeTab == "ssh") View.GONE else View.VISIBLE
             sharedVlessContainer.findViewWithTag<TextView>("shared_hdr")?.let { hdr ->
                 hdr.text = "VLESS Backend (khusus DNSTT)"
                 (hdr.parent as? View)?.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE

@@ -62,6 +62,8 @@ class LiteVpnService : VpnService() {
         const val EXTRA_SSH_WS_HOST = "ssh_ws_host"
         const val EXTRA_SSH_WS_PATH = "ssh_ws_path"
         const val EXTRA_SSH_PAYLOAD = "ssh_payload"
+        const val EXTRA_SSH_PROXY_HOST = "ssh_proxy_host"
+        const val EXTRA_SSH_PROXY_PORT = "ssh_proxy_port"
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_RUNNING = "running"
 
@@ -138,7 +140,9 @@ class LiteVpnService : VpnService() {
                     sshSni = intent.getStringExtra(EXTRA_SSH_SNI) ?: "",
                     sshWsHost = intent.getStringExtra(EXTRA_SSH_WS_HOST) ?: "",
                     sshWsPath = intent.getStringExtra(EXTRA_SSH_WS_PATH) ?: "/",
-                    sshPayload = intent.getStringExtra(EXTRA_SSH_PAYLOAD) ?: ""
+                    sshPayload = intent.getStringExtra(EXTRA_SSH_PAYLOAD) ?: "",
+                    sshProxyHost = intent.getStringExtra(EXTRA_SSH_PROXY_HOST) ?: "",
+                    sshProxyPort = intent.getIntExtra(EXTRA_SSH_PROXY_PORT, 0).takeIf { it in 1..65535 } ?: 0
                 )
                 val mySeq = sessionSeq.incrementAndGet()
                 stopRequested.set(false)
@@ -151,7 +155,7 @@ class LiteVpnService : VpnService() {
                     LogStore.append(
                         this, "SVC",
                         "START mode=ssh/${profile.sshMode} addr=${profile.sshHost}:${profile.sshPort} " +
-                            "user=${profile.sshUser} sni=${profile.sshSni} host=${profile.sshWsHost} path=${profile.sshWsPath}"
+                            "user=${profile.sshUser} sni=${profile.sshSni} host=${profile.sshWsHost} path=${profile.sshWsPath} proxy=${profile.sshProxyHost}:${profile.sshProxyPort}"
                     )
                 } else if (profile.domain.isBlank() && profile.vlessAddress.isNotBlank()) {
                     LogStore.append(

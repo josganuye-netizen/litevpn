@@ -41,7 +41,9 @@ data class TunnelProfile(
     val sshSni: String = "",
     val sshWsHost: String = "",
     val sshWsPath: String = "/",
-    val sshPayload: String = ""
+    val sshPayload: String = "",
+    val sshProxyHost: String = "",
+    val sshProxyPort: Int = 0
 ) {
     fun normalizedQtype(): String = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
 
@@ -105,6 +107,8 @@ data class TunnelProfile(
                 .put("ws_host", sshWsHost.trim())
                 .put("ws_path", safeSshPath)
                 .put("payload", sshPayload)
+                .put("proxy_host", sshProxyHost.trim())
+                .put("proxy_port", if (sshProxyPort in 1..65535) sshProxyPort else 0)
             root.put("ssh", ssh)
         }
 
@@ -161,7 +165,9 @@ object ProfileStore {
             sshSni = sp.getString("ssh_sni", "") ?: "",
             sshWsHost = sp.getString("ssh_ws_host", "") ?: "",
             sshWsPath = sp.getString("ssh_ws_path", "/") ?: "/",
-            sshPayload = sp.getString("ssh_payload", "") ?: ""
+            sshPayload = sp.getString("ssh_payload", "") ?: "",
+            sshProxyHost = sp.getString("ssh_proxy_host", "") ?: "",
+            sshProxyPort = sp.getInt("ssh_proxy_port", 0).takeIf { it in 1..65535 } ?: 0
         )
     }
 
@@ -202,6 +208,8 @@ object ProfileStore {
             .putString("ssh_ws_host", p.sshWsHost.trim())
             .putString("ssh_ws_path", p.sshWsPath.trim().ifEmpty { "/" })
             .putString("ssh_payload", p.sshPayload)
+            .putString("ssh_proxy_host", p.sshProxyHost.trim())
+            .putInt("ssh_proxy_port", if (p.sshProxyPort in 1..65535) p.sshProxyPort else 0)
             .apply()
     }
 
@@ -408,6 +416,8 @@ object ProfileStore {
         .put("ssh_ws_host", p.sshWsHost.trim())
         .put("ssh_ws_path", p.sshWsPath.trim().ifEmpty { "/" })
         .put("ssh_payload", p.sshPayload)
+        .put("ssh_proxy_host", p.sshProxyHost.trim())
+        .put("ssh_proxy_port", if (p.sshProxyPort in 1..65535) p.sshProxyPort else 0)
 
     private fun profileFromJson(o: JSONObject): TunnelProfile = TunnelProfile(
         domain = o.optString("domain", ""),
@@ -443,6 +453,8 @@ object ProfileStore {
         sshSni = o.optString("ssh_sni", ""),
         sshWsHost = o.optString("ssh_ws_host", ""),
         sshWsPath = o.optString("ssh_ws_path", "/"),
-        sshPayload = o.optString("ssh_payload", "")
+        sshPayload = o.optString("ssh_payload", ""),
+        sshProxyHost = o.optString("ssh_proxy_host", ""),
+        sshProxyPort = o.optInt("ssh_proxy_port", 0).takeIf { it in 1..65535 } ?: 0
     )
 }
