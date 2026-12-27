@@ -847,17 +847,19 @@ class LiteVpnService : VpnService() {
             this, 1, Intent(this, LiteVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val isActive = text.startsWith("Aktif") && sessionStartedAt > 0L
         val nb = Notification.Builder(this, CH_ID)
             .setSmallIcon(R.drawable.ic_stat_joos)
             .setContentTitle("JOOS LITE VPN")
-            .setContentText(text)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
             .setOngoing(true)
-        if (text.startsWith("Aktif") && sessionStartedAt > 0L) {
+        if (isActive) {
             nb.setShowWhen(true)
                 .setWhen(sessionStartedAt)
                 .setUsesChronometer(true)
+        } else {
+            nb.setContentText(text)
         }
         return nb.build()
     }

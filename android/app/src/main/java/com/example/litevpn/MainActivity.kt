@@ -1110,17 +1110,18 @@ class MainActivity : Activity() {
             }
         }
 
+        val dTheme = isDarkTheme()
         root.addView(android.widget.TextView(ctx).apply {
             text = "Pengaturan JOOS LITE VPN"
-            setTextColor(Color.parseColor("#F1F5F9"))
-            textSize = 18f
+            setTextColor(Color.parseColor(if (dTheme) "#F1F5F9" else "#0F172A"))
+            textSize = 17f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
         root.addView(android.widget.TextView(ctx).apply {
-            text = "Kelola impor konfigurasi, profil, dan reset input"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
-            setPadding(0, dp(2), 0, dp(10))
+            text = "Kelola konfigurasi, jaringan & reset"
+            setTextColor(Color.parseColor(if (dTheme) "#94A3B8" else "#475569"))
+            textSize = 11.5f
+            setPadding(0, dp(2), 0, dp(8))
         })
 
         val scroll = android.widget.ScrollView(ctx).apply {
@@ -1130,13 +1131,18 @@ class MainActivity : Activity() {
             orientation = android.widget.LinearLayout.VERTICAL
         }
 
+        var gridRow: android.widget.LinearLayout? = null
+        var gridCount = 0
+
         fun addSection(label: String) {
+            gridRow = null
+            gridCount = 0
             listWrap.addView(android.widget.TextView(ctx).apply {
                 text = label
-                setTextColor(Color.parseColor("#64748B"))
-                textSize = 11f
+                setTextColor(Color.parseColor(if (dTheme) "#64748B" else "#475569"))
+                textSize = 10.5f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(dp(4), dp(8), 0, dp(4))
+                setPadding(dp(2), dp(6), 0, dp(3))
             })
         }
 
@@ -1148,21 +1154,44 @@ class MainActivity : Activity() {
             bgHex: String = "#151D30",
             onClick: () -> Unit
         ) {
+            val useBg = if (!dTheme && bgHex == "#151D30") "#F1F5F9" else bgHex
+            val useTitle = if (!dTheme && titleHex == "#E2E8F0") "#0F172A" else titleHex
+            val useDesc = if (dTheme) "#94A3B8" else "#475569"
+            val useAccent = if (!dTheme && accentHex == "#2B3A55") "#CBD5E1" else accentHex
+
+            val isFirstCol = (gridRow == null || gridCount >= 2)
+            if (isFirstCol) {
+                val row = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    weightSum = 2f
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = dp(6)
+                    }
+                }
+                listWrap.addView(row)
+                gridRow = row
+                gridCount = 0
+            }
+
             val card = android.widget.LinearLayout(ctx).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
-                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 isClickable = true
                 isFocusable = true
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.parseColor(bgHex))
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), Color.parseColor(accentHex))
+                    setColor(Color.parseColor(useBg))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.parseColor(useAccent))
                 }
                 layoutParams = android.widget.LinearLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    0,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
                 ).apply {
-                    bottomMargin = dp(8)
+                    if (gridCount == 0) rightMargin = dp(3) else leftMargin = dp(3)
                 }
                 setOnClickListener {
                     dialog.dismiss()
@@ -1171,17 +1200,22 @@ class MainActivity : Activity() {
             }
             card.addView(android.widget.TextView(ctx).apply {
                 text = title
-                setTextColor(Color.parseColor(titleHex))
-                textSize = 14f
+                setTextColor(Color.parseColor(useTitle))
+                textSize = 12.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             })
             card.addView(android.widget.TextView(ctx).apply {
                 text = desc
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 11.5f
+                setTextColor(Color.parseColor(useDesc))
+                textSize = 10.5f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(0, dp(2), 0, 0)
             })
-            listWrap.addView(card)
+            gridRow?.addView(card)
+            gridCount++
         }
 
         addSection("Konfigurasi")
