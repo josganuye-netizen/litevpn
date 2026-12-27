@@ -195,7 +195,11 @@ class LiteVpnService : VpnService() {
 
         val isDirectVless = (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) || (profile.domain.isBlank() && profile.vlessAddress.isNotBlank())
         val res = if (isDirectVless) {
-            LogStore.append(this, "VLESS", "Mode direct: ${profile.vlessAddress}:${profile.vlessPort} (payload=${profile.payload.isNotBlank()})")
+            if (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) {
+                LogStore.append(this, "SSH", "Mode ${profile.sshMode}: ${profile.sshHost}:${profile.sshPort} (payload=${profile.sshPayload.isNotBlank()})")
+            } else {
+                LogStore.append(this, "VLESS", "Mode direct: ${profile.vlessAddress}:${profile.vlessPort} (payload=${profile.payload.isNotBlank()})")
+            }
             null
         } else {
             val r = ResolverManager.resolve(this, profile.resolverMode, profile.manualResolver, profile.domain)

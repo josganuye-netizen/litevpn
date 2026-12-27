@@ -1070,7 +1070,7 @@ class MainActivity : Activity() {
         }
         val activeUuid = if (isXrayTab) p.vlessUuid else p.uuid
         if (activeUuid.isBlank()) {
-            LogStore.append(this, "UI", "Peringatan: VLESS UUID kosong")
+            run { if (activeTab != "ssh") LogStore.append(this, "UI", "Peringatan: VLESS UUID kosong") }
         }
 
         ProfileStore.save(this, p)
@@ -2306,58 +2306,444 @@ class MainActivity : Activity() {
         if (sshContainer != null || !::xrayContainer.isInitialized) return
         val parent = xrayContainer.parent as? android.view.ViewGroup ?: return
         val saved = ProfileStore.load(this)
-        val lp = android.widget.LinearLayout.LayoutParams(
+        val dark = saved.darkTheme
+        val labelHex = if (dark) "#94A3B8" else "#475569"
+        val textHex = if (dark) "#F1F5F9" else "#0F172A"
+        val hintHex = if (dark) "#64748B" else "#94A3B8"
+        val inputBg = if (dark) "#162032" else "#F8FAFC"
+        val inputStroke = if (dark) "#2A364B" else "#CBD5E1"
+        val chipActiveBg = if (dark) "#0F766E" else "#0284C7"
+        val chipActiveStroke = if (dark) "#2DD4BF" else "#0284C7"
+        val accentHex = if (dark) "#38BDF8" else "#0284C7"
+        val pasteBg = if (dark) "#1E293B" else "#E0F2FE"
+
+        val dp = { v: Int ->
+            android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP,
+                v.toFloat(),
+                resources.displayMetrics
+            ).toInt()
+        }
+        val mw = android.widget.LinearLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         )
+        fun mkBoxBg(bg: String, stroke: String, radiusDp: Int = 8) =
+            android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(radiusDp).toFloat()
+                setColor(android.graphics.Color.parseColor(bg))
+                setStroke(dp(1), android.graphics.Color.parseColor(stroke))
+            }
         fun mkLabel(t: String) = android.widget.TextView(this).apply {
             text = t
-            textSize = 12f
-            setPadding(0, 12, 0, 4)
+            textSize = 11f
+            setTextColor(android.graphics.Color.parseColor(labelHex))
+            setPadding(dp(2), 0, 0, dp(2))
+            maxLines = 1
         }
         fun mkInput(hintText: String, value: String) = android.widget.EditText(this).apply {
             hint = hintText
             setText(value)
+            textSize = 13f
             isSingleLine = true
+            setTextColor(android.graphics.Color.parseColor(textHex))
+            setHintTextColor(android.graphics.Color.parseColor(hintHex))
+            background = mkBoxBg(inputBg, inputStroke)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            gravity = android.view.Gravity.CENTER_VERTICAL
         }
-        etSshHost = mkInput("SSH Host / Bug Host / IP", saved.sshHost)
-        etSshPort = mkInput("Port (22 / 80 / 443)", if (saved.sshPort == 443) "443" else saved.sshPort.toString()).apply {
+        fun wrapField(title: String, field: android.view.View) = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(mkLabel(title), mw)
+            addView(field, mw)
+        }
+
+        etSshHost = mkInput("domain / IP server", saved.sshHost)
+        etSshPort = mkInput("443", saved.sshPort.toString()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
-        etSshUser = mkInput("Username SSH", saved.sshUser)
-        etSshPassword = mkInput("Password SSH", saved.sshPassword)
-        etSshMode = mkInput("Mode: tcp / tls / ws / wss", saved.sshMode.ifBlank { "wss" })
-        etSshSni = mkInput("SNI (untuk tls/wss)", saved.sshSni)
-        etSshWsHost = mkInput("WS Host Header (opsional)", saved.sshWsHost)
-        etSshWsPath = mkInput("WS Path (default /)", saved.sshWsPath.ifBlank { "/" })
-        etSshPayload = mkInput("Custom Payload (opsional, pakai [crlf])", saved.sshPayload).apply {
+        etSshUser = mkInput("username", saved.sshUser)
+        etSshPassword = mkInput("password", saved.sshPassword)
+        etSshSni = mkInput("opsional", saved.sshSni)
+        etSshWsHost = mkInput("opsional", saved.sshWsHost)
+        etSshWsPath = mkInput("/", saved.sshWsPath.ifBlank { "/" })
+        etSshPayload = mkInput("Kosongkan jika WS/WSS standar", saved.sshPayload).apply {
             isSingleLine = false
             minLines = 2
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
         }
+
+        val modes = listOf("wss", "ws", "tls", "tcp")
+        var curMode = saved.sshMode.trim().lowercase(Locale.ROOT).let { if (it in modes) it else "wss" }
+        etSshMode = mkInput("", curMode).apply { visibility = View.GONE }
+
+        val modeChips = linkedMapOf<String, android.widget.TextView>()
+        fun styleChip(tv: android.widget.TextView, active: Boolean) {
+            tv.setTextColor(android.graphics.Color.parseColor(if (active) "#FFFFFF" else labelHex))
+            tv.background = mkBoxBg(
+                if (active) chipActiveBg else inputBg,
+                if (active) chipActiveStroke else inputStroke
+            )
+        }
+        val modeRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+        }
+        modes.forEachIndexed { idx, m ->
+            val chip = android.widget.TextView(this).apply {
+                text = m.uppercase(Locale.ROOT)
+                textSize = 12f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, dp(7), 0, dp(7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    curMode = m
+                    etSshMode.setText(m)
+                    val curPort = etSshPort.text.toString().trim()
+                    if (curPort.isEmpty() || curPort in setOf("22", "80", "443")) {
+                        etSshPort.setText(when (m) {
+                            "ws" -> "80"
+                            "tcp" -> "22"
+                            else -> "443"
+                        })
+                    }
+                    modeChips.forEach { (k, v) -> styleChip(v, k == m) }
+                }
+            }
+            modeChips[m] = chip
+            styleChip(chip, m == curMode)
+            val clp = android.widget.LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply {
+                if (idx < modes.lastIndex) rightMargin = dp(6)
+            }
+            modeRow.addView(chip, clp)
+        }
+
+        val rowHostPort = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(
+                wrapField("Host / IP", etSshHost),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 2.6f).apply {
+                    rightMargin = dp(6)
+                }
+            )
+            addView(
+                wrapField("Port", etSshPort),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        val rowAuth = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(
+                wrapField("User", etSshUser),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = dp(6)
+                }
+            )
+            addView(
+                wrapField("Password", etSshPassword),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+
+        val rowAdvHost = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(
+                wrapField("SNI", etSshSni),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = dp(6)
+                }
+            )
+            addView(
+                wrapField("WS Host", etSshWsHost),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        val rowGap = android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) }
+
+        val advancedBox = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(rowAdvHost, mw)
+            addView(wrapField("WS Path", etSshWsPath), rowGap)
+            addView(wrapField("Custom Payload (opsional)", etSshPayload), rowGap)
+        }
+
+        var advExpanded = false
+        val tvAdvToggle = android.widget.TextView(this).apply {
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.parseColor(accentHex))
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            isClickable = true
+            isFocusable = true
+        }
+        fun updateAdvLabel() {
+            val tags = mutableListOf<String>()
+            if (etSshSni.text.toString().isNotBlank()) tags.add("SNI")
+            if (etSshWsHost.text.toString().isNotBlank()) tags.add("Host")
+            val wp = etSshWsPath.text.toString().trim()
+            if (wp.isNotEmpty() && wp != "/") tags.add(wp)
+            if (etSshPayload.text.toString().isNotBlank()) tags.add("Payload")
+            val arrow = if (advExpanded) "▾ " else "▸ "
+            tvAdvToggle.text = if (tags.isNotEmpty()) {
+                arrow + "Lanjutan • ${tags.joinToString(", ")}"
+            } else {
+                arrow + "Lanjutan (SNI / Path / Payload)"
+            }
+        }
+        updateAdvLabel()
+        tvAdvToggle.setOnClickListener {
+            advExpanded = !advExpanded
+            advancedBox.visibility = if (advExpanded) View.VISIBLE else View.GONE
+            updateAdvLabel()
+        }
+
+        fun parseSshText(rawInput: String): Boolean {
+            val raw = rawInput.trim()
+            if (raw.isEmpty()) return false
+
+            var host = ""
+            var port: Int? = null
+            var user = ""
+            var pass = ""
+            var mode = ""
+            var sni = ""
+            var wsHost = ""
+            var wsPath = ""
+            var payload = ""
+
+            fun safeDecode(v: String): String = try {
+                android.net.Uri.decode(v)
+            } catch (_: Throwable) {
+                v
+            }
+
+            val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val first = lines.firstOrNull() ?: return false
+
+            if (lines.size == 1 && (first.startsWith("ssh://", true) || first.startsWith("wss://", true) || first.startsWith("ws://", true))) {
+                val scheme = first.substringBefore("://").lowercase(Locale.ROOT)
+                if (scheme == "ws" || scheme == "wss") mode = scheme
+                var body = first.substringAfter("://").substringBefore("#")
+                val query = if ('?' in body) {
+                    val q = body.substringAfter("?")
+                    body = body.substringBefore("?")
+                    q
+                } else ""
+
+                val atIdx = body.lastIndexOf('@')
+                if (atIdx >= 0) {
+                    val auth = body.substring(0, atIdx)
+                    val target = body.substring(atIdx + 1)
+                    val hp = target.substringBefore("/")
+                    val c = auth.indexOf(':')
+                    if (c >= 0) {
+                        user = safeDecode(auth.substring(0, c))
+                        pass = safeDecode(auth.substring(c + 1))
+                    } else {
+                        user = safeDecode(auth)
+                    }
+                    if ('/' in target) wsPath = "/" + target.substringAfter("/")
+                    if (':' in hp && !hp.startsWith("[")) {
+                        host = hp.substringBeforeLast(':')
+                        port = hp.substringAfterLast(':').toIntOrNull()?.takeIf { it in 1..65535 }
+                    } else {
+                        host = hp
+                    }
+                } else {
+                    val hp = body.substringBefore("/")
+                    if ('/' in body) wsPath = "/" + body.substringAfter("/")
+                    if (':' in hp && !hp.startsWith("[")) {
+                        host = hp.substringBeforeLast(':')
+                        port = hp.substringAfterLast(':').toIntOrNull()?.takeIf { it in 1..65535 }
+                    } else {
+                        host = hp
+                    }
+                }
+
+                if (query.isNotEmpty()) {
+                    query.split('&').forEach { pair ->
+                        val k = pair.substringBefore('=').trim().lowercase(Locale.ROOT)
+                        val v = safeDecode(pair.substringAfter('=', "").trim())
+                        when (k) {
+                            "sni", "peer" -> if (v.isNotEmpty()) sni = v
+                            "host", "ws_host", "wshost", "bug" -> if (v.isNotEmpty()) wsHost = v
+                            "path", "ws_path", "wspath" -> if (v.isNotEmpty()) wsPath = v
+                            "mode", "type", "transport" -> if (v in setOf("wss", "ws", "tls", "tcp")) mode = v
+                            "payload" -> if (v.isNotEmpty()) payload = v
+                        }
+                    }
+                }
+            } else if (lines.size == 1 && '@' in first && ' ' !in first) {
+                val left = first.substringBefore('@').trim()
+                val right = first.substringAfter('@').trim()
+                val leftHasPort = ':' in left &&
+                    left.substringAfterLast(':').toIntOrNull()?.let { it in 1..65535 } == true &&
+                    ('.' in left.substringBeforeLast(':') || left.substringBeforeLast(':') == "localhost")
+                val rightHasPort = ':' in right &&
+                    right.substringAfterLast(':').toIntOrNull()?.let { it in 1..65535 } == true &&
+                    ('.' in right.substringBeforeLast(':') || right.substringBeforeLast(':') == "localhost")
+
+                val hp: String
+                val auth: String
+                when {
+                    leftHasPort && !rightHasPort -> { hp = left; auth = right }
+                    rightHasPort && !leftHasPort -> { auth = left; hp = right }
+                    '.' in left.substringBefore(':') -> { hp = left; auth = right }
+                    else -> { auth = left; hp = right }
+                }
+                host = hp.substringBeforeLast(':').trim()
+                if (':' in hp) port = hp.substringAfterLast(':').trim().toIntOrNull()?.takeIf { it in 1..65535 }
+                val c = auth.indexOf(':')
+                if (c >= 0) {
+                    user = auth.substring(0, c).trim()
+                    pass = auth.substring(c + 1).trim()
+                } else {
+                    user = auth.trim()
+                }
+            } else {
+                lines.forEach { line ->
+                    val sep = line.indexOfFirst { it == ':' || it == '=' }
+                    if (sep <= 0) return@forEach
+                    val k = line.substring(0, sep).trim().lowercase(Locale.ROOT)
+                    val v = line.substring(sep + 1).trim()
+                    if (v.isEmpty()) return@forEach
+                    when {
+                        k in setOf("host", "server", "domain", "ip", "address", "ssh host") -> {
+                            if (host.isEmpty()) host = v.substringBefore(':').trim()
+                            if (port == null && ':' in v) {
+                                port = v.substringAfterLast(':').takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
+                            }
+                        }
+                        k in setOf("port", "ssh port", "port ws", "port wss", "port ssl", "port tls") -> {
+                            if (port == null) port = v.takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
+                        }
+                        k in setOf("user", "username", "usr") -> if (user.isEmpty()) user = v
+                        k in setOf("pass", "password", "pwd") -> if (pass.isEmpty()) pass = v
+                        k in setOf("sni", "bug", "servername") -> if (sni.isEmpty()) sni = v
+                        k in setOf("ws host", "wshost", "host header") -> if (wsHost.isEmpty()) wsHost = v
+                        k in setOf("path", "ws path", "wspath") -> if (wsPath.isEmpty()) wsPath = v
+                        k in setOf("mode", "protocol", "type") -> {
+                            val m = v.lowercase(Locale.ROOT)
+                            if (m in setOf("wss", "ws", "tls", "tcp")) mode = m
+                        }
+                        k == "payload" -> if (payload.isEmpty()) payload = v
+                    }
+                }
+                if (host.isEmpty()) {
+                    val cand = lines.firstOrNull { '@' in it && ':' in it && ' ' !in it }
+                    if (cand != null) return parseSshText(cand)
+                }
+            }
+
+            if (host.isEmpty()) return false
+
+            val finalPort = port ?: when (mode) {
+                "ws" -> 80
+                "tcp" -> 22
+                else -> 443
+            }
+            val finalMode = mode.ifEmpty {
+                when (finalPort) {
+                    80, 8080, 8880 -> "ws"
+                    22, 109, 143 -> "tcp"
+                    else -> "wss"
+                }
+            }
+
+            etSshHost.setText(host)
+            etSshPort.setText(finalPort.toString())
+            if (user.isNotEmpty()) etSshUser.setText(user)
+            if (pass.isNotEmpty()) etSshPassword.setText(pass)
+            if (sni.isNotEmpty()) etSshSni.setText(sni)
+            if (wsHost.isNotEmpty()) etSshWsHost.setText(wsHost)
+            if (wsPath.isNotEmpty()) etSshWsPath.setText(if (wsPath.startsWith("/")) wsPath else "/$wsPath")
+            if (payload.isNotEmpty()) etSshPayload.setText(payload)
+            curMode = finalMode
+            etSshMode.setText(finalMode)
+            modeChips.forEach { (k, v) -> styleChip(v, k == finalMode) }
+            updateAdvLabel()
+            Toast.makeText(
+                this,
+                "SSH diisi: $host:$finalPort (${finalMode.uppercase(Locale.ROOT)})",
+                Toast.LENGTH_SHORT
+            ).show()
+            return true
+        }
+
+        val btnPasteSsh = android.widget.TextView(this).apply {
+            text = "Paste SSH"
+            textSize = 11f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.parseColor(accentHex))
+            background = mkBoxBg(pasteBg, accentHex, 8)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            gravity = android.view.Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (isVpnLocked()) {
+                    toastLocked()
+                    return@setOnClickListener
+                }
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+                if (clipText.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (!parseSshText(clipText)) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Format tidak dikenali (pakai host:port@user:pass atau ssh://user:pass@host:port)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        val actionRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(
+                tvAdvToggle,
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = dp(8)
+                }
+            )
+            addView(
+                btnPasteSsh,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             visibility = if (activeTab == "ssh") View.VISIBLE else View.GONE
-            addView(mkLabel("SSH Host / IP"), lp)
-            addView(etSshHost, lp)
-            addView(mkLabel("SSH Port"), lp)
-            addView(etSshPort, lp)
-            addView(mkLabel("Username"), lp)
-            addView(etSshUser, lp)
-            addView(mkLabel("Password"), lp)
-            addView(etSshPassword, lp)
-            addView(mkLabel("Mode (tcp / tls / ws / wss)"), lp)
-            addView(etSshMode, lp)
-            addView(mkLabel("SNI"), lp)
-            addView(etSshSni, lp)
-            addView(mkLabel("WS Host"), lp)
-            addView(etSshWsHost, lp)
-            addView(mkLabel("WS Path"), lp)
-            addView(etSshWsPath, lp)
-            addView(mkLabel("Custom Payload (opsional)"), lp)
-            addView(etSshPayload, lp)
+            setPadding(0, dp(2), 0, dp(4))
+            addView(rowHostPort, mw)
+            addView(rowAuth, rowGap)
+            addView(modeRow, rowGap)
+            addView(etSshMode)
+            addView(actionRow, rowGap)
+            addView(advancedBox, mw)
         }
         val idx = parent.indexOfChild(xrayContainer)
-        parent.addView(box, if (idx >= 0) idx + 1 else parent.childCount, lp)
+        parent.addView(box, if (idx >= 0) idx + 1 else parent.childCount, mw)
         sshContainer = box
     }
 
@@ -2393,7 +2779,7 @@ class MainActivity : Activity() {
         if (::sharedVlessContainer.isInitialized) {
             sharedVlessContainer.findViewWithTag<TextView>("shared_hdr")?.let { hdr ->
                 hdr.text = "VLESS Backend (khusus DNSTT)"
-                (hdr.parent as? View)?.visibility = if (activeTab == "xray") View.GONE else View.VISIBLE
+                (hdr.parent as? View)?.visibility = if (activeTab == "dnstt") View.VISIBLE else View.GONE
             }
         }
         if (persist) {
