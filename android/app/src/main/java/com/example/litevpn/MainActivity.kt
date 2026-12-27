@@ -1030,7 +1030,7 @@ class MainActivity : Activity() {
             sshSni = if (::etSshSni.isInitialized) etSshSni.text.toString().trim() else "",
             sshWsHost = if (::etSshWsHost.isInitialized) etSshWsHost.text.toString().trim() else "",
             sshWsPath = if (::etSshWsPath.isInitialized) etSshWsPath.text.toString().trim().ifEmpty { "/" } else "/",
-            sshPayload = if (::etSshPayload.isInitialized) etSshPayload.text.toString() else ""
+            sshPayload = if (::etSshPayload.isInitialized) etSshPayload.text.toString() else "",
             protocol = activeProtocol
         )
     }
