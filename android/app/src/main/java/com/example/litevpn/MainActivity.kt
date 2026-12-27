@@ -932,17 +932,23 @@ class MainActivity : Activity() {
         if (txt != lastLogText || forceScroll) {
             val changed = txt != lastLogText
             lastLogText = txt
-            val sb = android.text.SpannableStringBuilder(txt)
+            val filtered = txt.lineSequence().filterNot { line ->
+                val u = line.uppercase(Locale.ROOT)
+                ("[WARNING]" in u && ("IS DEPRECATED" in u || "MIGRATE TO XHTTP" in u)) ||
+                ("[WARNING]" in u && "CORE: XRAY" in u && "STARTED" in u)
+            }.joinToString("\n")
+            val sb = android.text.SpannableStringBuilder(filtered)
             var lineStart = 0
-            val nLen = txt.length
+            val nLen = filtered.length
             while (lineStart < nLen) {
-                val nl = txt.indexOf('\n', lineStart)
+                val nl = filtered.indexOf('\n', lineStart)
                 val lineEnd = if (nl == -1) nLen else nl
-                val line = txt.substring(lineStart, lineEnd)
+                val line = filtered.substring(lineStart, lineEnd)
                 val upper = line.uppercase(Locale.ROOT)
                 val lineColor = when {
-                    "[ERR]" in upper || "GAGAL" in upper || "ERROR" in upper || "TIMEOUT" in upper -> "#F87171"
+                    "[ERR]" in upper || "GAGAL" in upper || "TIMEOUT" in upper -> "#F87171"
                     "[WARNING]" in upper || "WARN" in upper -> "#FBBF24"
+                    "ERROR" in upper -> "#F87171"
                     " OK " in upper || "READY" in upper || "AKTIF" in upper -> "#4ADE80"
                     else -> null
                 }
@@ -2366,6 +2372,46 @@ class MainActivity : Activity() {
         val importColor = Color.parseColor("#6366F1")
         val accentText = Color.parseColor(if (dark) "#38BDF8" else "#0284C7")
 
+        // Sinkronkan warna 3 Spinner DNSTT (wrapper, popup, & teks adapter)
+        val spBgHex = if (dark) "#111827" else "#FFFFFF"
+        val spBorderHex = if (dark) "#243248" else "#CBD5E1"
+        val spTextHex = if (dark) "#F1F5F9" else "#0F172A"
+        val spList = listOfNotNull(
+            if (::spResolverMode.isInitialized) spResolverMode else null,
+            if (::spQtype.isInitialized) spQtype else null,
+            if (::spPreset.isInitialized) spPreset else null
+        )
+        for (sp in spList) {
+            sp.setPopupBackgroundDrawable(roundedCard(spBgHex, spBorderHex, 8, 1f))
+            (sp.parent as? android.view.View)?.background = roundedCard(spBgHex, spBorderHex, 8, 1f)
+            sp.adapter?.let { oldA ->
+                val pos = sp.selectedItemPosition.coerceAtLeast(0)
+                val lst = sp.onItemSelectedListener
+                val items = (0 until oldA.count).map { oldA.getItem(it)?.toString() ?: "" }
+                sp.onItemSelectedListener = null
+                sp.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+                    override fun getView(i: Int, cv: View?, pr: ViewGroup): View =
+                        (super.getView(i, cv, pr) as TextView).apply {
+                            textSize = 12f
+                            setTextColor(Color.parseColor(spTextHex))
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            setPadding(dpPx(8), 0, dpPx(22), 0)
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                        }
+                    override fun getDropDownView(i: Int, cv: View?, pr: ViewGroup): View =
+                        (super.getDropDownView(i, cv, pr) as TextView).apply {
+                            textSize = 12f
+                            setTextColor(Color.parseColor(spTextHex))
+                            setBackgroundColor(Color.parseColor(spBgHex))
+                            setPadding(dpPx(12), dpPx(10), dpPx(12), dpPx(10))
+                        }
+                }
+                if (sp === spQtype) ignoreQtypeSpinner = true
+                sp.setSelection(pos, false)
+                sp.onItemSelectedListener = lst
+            }
+        }
         window.decorView.setBackgroundColor(bgColor)
         window.statusBarColor = barColor
         window.navigationBarColor = barColor
