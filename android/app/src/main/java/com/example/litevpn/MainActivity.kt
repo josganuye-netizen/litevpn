@@ -1186,6 +1186,8 @@ class MainActivity : Activity() {
 
     private fun showProfileManagerDialog() {
         val ctx = this
+        val prefs = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        fun dp(v: Int): Int = dpPx(v)
         fun showSaveNewProfileDialog() {
             val cur = currentProfile()
             val wrap = LinearLayout(ctx).apply {
