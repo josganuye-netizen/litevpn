@@ -1865,7 +1865,7 @@ class MainActivity : Activity() {
                     val next = !prefs.getBoolean("auto_airplane_3x", false)
                     prefs.edit().putBoolean("auto_airplane_3x", next).apply()
                     Toast.makeText(ctx, if (next) "Mode Pesawat 3x timeout: ON" else "Mode Pesawat 3x timeout: OFF", Toast.LENGTH_SHORT).show()
-                    dlg.dismiss()
+                    dialog.dismiss()
                     showSettingsDialog()
                 }
             }
