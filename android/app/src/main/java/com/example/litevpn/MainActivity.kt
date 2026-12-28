@@ -232,7 +232,7 @@ class MainActivity : Activity() {
 
         spPreset = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, presets)
-            setSelection(presets.indexOf(saved.preset).coerceAtLeast(1))
+            setSelection(presets.indexOf(saved.preset).let { if (it >= 0) it else 1 })
         }
         dnsttUuidBuf = saved.uuid
         dnsttWsPathBuf = saved.wsPath
@@ -692,7 +692,7 @@ class MainActivity : Activity() {
         spResolverMode.setSelection(resolverModes.indexOf(p.resolverMode).coerceAtLeast(0))
         etManualResolver.setText(p.manualResolver)
         applyQtypeToUi(p.normalizedQtype())
-        spPreset.setSelection(presets.indexOf(p.preset).coerceAtLeast(1))
+        spPreset.setSelection(presets.indexOf(p.preset).let { if (it >= 0) it else 1 })
         dnsttUuidBuf = p.uuid
         dnsttWsPathBuf = p.wsPath
         dnsttWsHostBuf = p.wsHost

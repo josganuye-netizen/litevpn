@@ -2,7 +2,6 @@ package dnstt
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
@@ -16,6 +15,7 @@ import (
 
 	"www.bamsoftware.com/git/dnstt.git/dns"
 	"www.bamsoftware.com/git/dnstt.git/turbotunnel"
+	mrand "math/rand/v2"
 )
 
 const (
@@ -397,42 +397,63 @@ func chunks(p []byte, n int) [][]byte {
 //  5. Append the domain.
 //
 //     ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq.t.example.com
-func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) error {
-	var decoded []byte
-	{
-		if len(p) >= 224 {
-			return fmt.Errorf("too long")
-		}
-		var buf bytes.Buffer
-		// ClientID
-		buf.Write(c.clientID[:])
-		n := numPadding
-		if len(p) == 0 {
-			n = numPaddingForPoll
-		}
-		// Padding / cache inhibition
-		buf.WriteByte(byte(224 + n))
-		io.CopyN(&buf, rand.Reader, int64(n))
-		// Packet contents
-		if len(p) > 0 {
-			buf.WriteByte(byte(len(p)))
-			buf.Write(p)
-		}
-		decoded = buf.Bytes()
-	}
+var base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-	encoded := make([]byte, base32Encoding.EncodedLen(len(decoded)))
-	base32Encoding.Encode(encoded, decoded)
-	encoded = bytes.ToLower(encoded)
-	labels := chunks(encoded, 63)
+func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) error {
+	if len(p) >= 224 {
+		return fmt.Errorf("too long")
+	}
+	if len(c.clientID) > 8 {
+		return fmt.Errorf("clientID too long")
+	}
+	var decArr [8 + 1 + 31 + 1 + 224]byte
+	pos := copy(decArr[:], c.clientID[:])
+	n := numPadding
+	if len(p) == 0 {
+		n = numPaddingForPoll
+	}
+	if n > 31 {
+		n = 31
+	}
+	decArr[pos] = byte(224 + n)
+	pos++
+	for i := 0; i < n; {
+		r := mrand.Uint64()
+		for j := 0; j < 8 && i < n; j++ {
+			decArr[pos] = byte(r)
+			pos++
+			i++
+			r >>= 8
+		}
+	}
+	if len(p) > 0 {
+		decArr[pos] = byte(len(p))
+		pos++
+		pos += copy(decArr[pos:], p)
+	}
+	decoded := decArr[:pos]
+
+	var encArr [432]byte
+	encoded := encArr[:base32Lower.EncodedLen(len(decoded))]
+	base32Lower.Encode(encoded, decoded)
+
+	var labelArr [12][]byte
+	labels := labelArr[:0]
+	for rem := encoded; len(rem) > 0; {
+		sz := len(rem)
+		if sz > 63 {
+			sz = 63
+		}
+		labels = append(labels, rem[:sz])
+		rem = rem[sz:]
+	}
 	labels = append(labels, c.domain...)
 	name, err := dns.NewName(labels)
 	if err != nil {
 		return err
 	}
 
-	var id uint16
-	binary.Read(rand.Reader, binary.BigEndian, &id)
+	id := uint16(mrand.Uint32())
 	query := &dns.Message{
 		ID:    id,
 		Flags: 0x0100, // QR = 0, RD = 1

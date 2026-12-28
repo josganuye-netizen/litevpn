@@ -183,18 +183,18 @@ func (w *XqUploadWindow) Reply(now time.Time, rtt time.Duration) int {
 		w.start = now
 	}
 	w.count++
-	if w.count < 256 {
+	if w.count < 64 {
 		return w.adj
 	}
 
 	elapsed := now.Sub(w.start)
-	low := (3 * target) / 4 // 75% SRTT
-	if elapsed <= low {
+	high := (3 * target) / 2 // 150% SRTT
+	if elapsed <= target {
 		w.adj += 256
 		if w.adj > 1536 {
 			w.adj = 1536
 		}
-	} else if elapsed > target {
+	} else if elapsed > high {
 		w.adj -= 256
 		if w.adj < 0 {
 			w.adj = 0
