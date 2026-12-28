@@ -145,7 +145,6 @@ func handleSOCKS5(local net.Conn, client *xssh.Client) {
 
 	remote, err := client.Dial("tcp", target)
 	if err != nil {
-		fmt.Printf("SSH dial gagal %s: %v\n", target, err)
 		_, _ = local.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
 	}

@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private lateinit var etSshWsHost: android.widget.EditText
     private lateinit var etSshWsPath: android.widget.EditText
     private lateinit var etSshPayload: android.widget.EditText
+    private var sshPayloadEnabled: Boolean = true
     private lateinit var etSshProxyHost: android.widget.EditText
     private lateinit var etSshProxyPort: android.widget.EditText
     private lateinit var dnsttContainer: android.widget.LinearLayout
@@ -1033,7 +1034,7 @@ class MainActivity : Activity() {
             sshSni = if (::etSshSni.isInitialized) etSshSni.text.toString().trim() else "",
             sshWsHost = if (::etSshWsHost.isInitialized) etSshWsHost.text.toString().trim() else "",
             sshWsPath = if (::etSshWsPath.isInitialized) etSshWsPath.text.toString().trim().ifEmpty { "/" } else "/",
-            sshPayload = if (::etSshPayload.isInitialized) etSshPayload.text.toString() else "",
+            sshPayload = if (sshPayloadEnabled && ::etSshPayload.isInitialized) etSshPayload.text.toString() else "",
             sshProxyHost = if (::etSshProxyHost.isInitialized) etSshProxyHost.text.toString().trim() else "",
             sshProxyPort = if (::etSshProxyPort.isInitialized) etSshProxyPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0 else 0,
             protocol = activeProtocol
@@ -2505,11 +2506,58 @@ class MainActivity : Activity() {
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) }
 
+        val prefsPayload = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        sshPayloadEnabled = prefsPayload.getBoolean("ssh_payload_enabled", true)
+
+        val btnPayloadToggle = android.widget.TextView(this).apply {
+            textSize = 10.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(12), dp(3), dp(12), dp(3))
+            isClickable = true
+            isFocusable = true
+        }
+        fun renderPayloadToggle() {
+            val on = sshPayloadEnabled
+            btnPayloadToggle.text = if (on) "ON" else "OFF"
+            btnPayloadToggle.setTextColor(android.graphics.Color.parseColor(if (on) "#FFFFFF" else chipInactiveText))
+            btnPayloadToggle.background = mkBoxBg(
+                if (on) chipActiveBg else chipInactiveBg,
+                if (on) chipActiveStroke else chipInactiveStroke,
+                12
+            )
+            etSshPayload.isEnabled = on
+            etSshPayload.alpha = if (on) 1f else 0.45f
+        }
+        renderPayloadToggle()
+
+        val payloadHeaderRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(3))
+            addView(
+                mkLabel("Custom Payload"),
+                android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                btnPayloadToggle,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        val payloadSection = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(payloadHeaderRow, mw)
+            addView(etSshPayload, mw)
+        }
+
         val advancedBox = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             visibility = View.GONE
             addView(rowAdvHost, mw)
-            addView(wrapField("Custom Payload (opsional)", etSshPayload), rowGap)
+            addView(payloadSection, rowGap)
         }
 
         var advExpanded = false
@@ -2527,7 +2575,7 @@ class MainActivity : Activity() {
             val tags = mutableListOf<String>()
             if (etSshSni.text.toString().isNotBlank()) tags.add("SNI")
             if (etSshWsHost.text.toString().isNotBlank()) tags.add("Host")
-            if (etSshPayload.text.toString().isNotBlank()) tags.add("Payload")
+            if (etSshPayload.text.toString().isNotBlank()) tags.add(if (sshPayloadEnabled) "Payload" else "Payload OFF")
             val arrow = if (advExpanded) "▾ " else "▸ "
             tvAdvToggle.text = if (tags.isNotEmpty()) {
                 arrow + "Lanjutan • ${tags.joinToString(", ")}"
@@ -2539,6 +2587,13 @@ class MainActivity : Activity() {
         tvAdvToggle.setOnClickListener {
             advExpanded = !advExpanded
             advancedBox.visibility = if (advExpanded) View.VISIBLE else View.GONE
+            updateAdvLabel()
+        }
+        btnPayloadToggle.setOnClickListener {
+            if (isVpnLocked()) { toastLocked(); return@setOnClickListener }
+            sshPayloadEnabled = !sshPayloadEnabled
+            prefsPayload.edit().putBoolean("ssh_payload_enabled", sshPayloadEnabled).apply()
+            renderPayloadToggle()
             updateAdvLabel()
         }
 
@@ -2787,7 +2842,11 @@ class MainActivity : Activity() {
             etSshSni.setText(o.optString("sni", ""))
             etSshWsHost.setText(o.optString("ws_host", ""))
             etSshWsPath.setText(o.optString("ws_path", "/").ifBlank { "/" })
-            etSshPayload.setText(o.optString("payload", ""))
+            val loadedPayload = o.optString("payload", "")
+            etSshPayload.setText(loadedPayload)
+            sshPayloadEnabled = loadedPayload.isNotBlank()
+            prefsPayload.edit().putBoolean("ssh_payload_enabled", sshPayloadEnabled).apply()
+            renderPayloadToggle()
             val m = o.optString("mode", "ws").lowercase(Locale.ROOT).let { if (it in modes) it else "ws" }
             curMode = m
             etSshMode.setText(m)
