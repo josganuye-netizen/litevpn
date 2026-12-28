@@ -237,7 +237,11 @@ class LiteVpnService : VpnService() {
             .setMtu(1380)
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
-        if (resolverHost.isNotEmpty()) {
+        val isSshMode = profile.activeMode == "ssh" && profile.sshHost.isNotBlank()
+        if (isSshMode) {
+            builder.addDnsServer("198.18.0.2")
+            LogStore.append(this, "TUN", "DNS mapdns aktif: 198.18.0.2 (mode SSH)")
+        } else if (resolverHost.isNotEmpty()) {
             builder.addDnsServer(resolverHost)
         } else {
             builder.addDnsServer("1.1.1.1")
@@ -275,25 +279,15 @@ class LiteVpnService : VpnService() {
         }
         tunPfd = pfd
 
+        val mapDnsBlock = if (isSshMode) (
+            "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n\n"
+        ) else ""
         val yaml = File(cacheDir, "hev.yml")
         yaml.writeText(
-            """
-            tunnel:
-              name: tun0
-              mtu: 1380
-              ipv4: 10.0.0.2
-            socks5:
-              port: 10808
-              address: 127.0.0.1
-              udp: 'udp'
-            misc:
-              task-stack-size: 86016
-              connect-timeout: 10000
-              tcp-read-write-timeout: 60000
-              udp-read-write-timeout: 15000
-              max-session-count: 1000
-              log-level: warn
-            """.trimIndent()
+            "tunnel:\n  name: tun0\n  mtu: 1380\n  ipv4: 10.0.0.2\n\n" +
+            "socks5:\n  port: 10808\n  address: 127.0.0.1\n  udp: 'udp'\n\n" +
+            mapDnsBlock +
+            "misc:\n  task-stack-size: 86016\n  connect-timeout: 10000\n  tcp-read-write-timeout: 60000\n  udp-read-write-timeout: 15000\n  max-session-count: 1000\n  log-level: warn\n"
         )
 
         val detachedFd = pfd.detachFd()
