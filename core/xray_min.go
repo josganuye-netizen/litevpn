@@ -116,6 +116,11 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 	streamSettings := map[string]any{
 		"network":  netType,
 		"security": security,
+		"sockopt": map[string]any{
+			"tcpNoDelay":           true,
+			"tcpKeepAliveIdle":     30,
+			"tcpKeepAliveInterval": 15,
+		},
 	}
 	switch netType {
 	case "httpupgrade":
@@ -199,7 +204,7 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 
 	xrayJSON := map[string]any{
 		"log": map[string]any{
-			"loglevel": "warning",
+			"loglevel": "none",
 			"access":   "none",
 		},
 		"inbounds": []map[string]any{

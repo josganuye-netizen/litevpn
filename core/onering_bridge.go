@@ -164,7 +164,30 @@ func handleOneRingConn(ctx context.Context, client net.Conn, target, sniHint str
 
 	done := make(chan struct{}, 2)
 	pipe := func(dir string, dst io.Writer, src io.Reader) {
-		n, perr := io.Copy(dst, src)
+		srcConn, isConn := src.(net.Conn)
+		buf := make([]byte, 32*1024)
+		var n int64
+		var perr error
+		for {
+			if isConn {
+				_ = srcConn.SetReadDeadline(time.Now().Add(120 * time.Second))
+			}
+			nr, rerr := src.Read(buf)
+			if nr > 0 {
+				nw, werr := dst.Write(buf[:nr])
+				n += int64(nw)
+				if werr != nil {
+					perr = werr
+					break
+				}
+			}
+			if rerr != nil {
+				if rerr != io.EOF {
+					perr = rerr
+				}
+				break
+			}
+		}
 		if logThis {
 			fmt.Printf("[ONERING #%d] %s n=%d err=%v\n", id, dir, n, perr)
 		}

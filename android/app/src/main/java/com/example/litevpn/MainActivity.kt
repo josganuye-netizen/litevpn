@@ -407,7 +407,6 @@ class MainActivity : Activity() {
             tag = "tab_xray"
             setOnClickListener { switchTab("xray") }
         }
-        tabRow.addView(btnTabDnstt, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         btnTabSsh = android.widget.Button(this).apply {
             text = "SSH"
             tag = "tab_ssh"
@@ -415,6 +414,7 @@ class MainActivity : Activity() {
         }
         tabRow.addView(btnTabXray, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         tabRow.addView(btnTabSsh, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tabRow.addView(btnTabDnstt, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         dnsttContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
         dnsttExtraContainer = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
