@@ -1184,6 +1184,199 @@ class MainActivity : Activity() {
         refreshLog(forceScroll = true)
     }
 
+    private fun showProfileManagerDialog() {
+        val ctx = this
+        fun showSaveNewProfileDialog() {
+            val cur = currentProfile()
+            val wrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(12), dp(18), dp(4))
+            }
+            val lbl = TextView(ctx).apply {
+                text = "Nama akun server (${ProfileStore.summary(cur)})"
+                textSize = 12f
+                setPadding(0, 0, 0, dp(4))
+            }
+            val etName = EditText(ctx).apply {
+                hint = "mis. Kozel SG TLS"
+                setText(ProfileStore.suggestName(cur))
+                setSelection(0, text.length)
+                isSingleLine = true
+            }
+            wrap.addView(lbl)
+            wrap.addView(etName)
+            themedDialog(ctx)
+                .setTitle("Simpan Profil Baru")
+                .setView(wrap)
+                .setPositiveButton("Simpan") { _, _ ->
+                    val name = etName.text.toString().trim().ifEmpty { ProfileStore.suggestName(cur) }
+                    ProfileStore.addProfile(ctx, name, cur)
+                    Toast.makeText(ctx, "Profil ditambahkan: $name", Toast.LENGTH_SHORT).show()
+                    showProfileManagerDialog()
+                }
+                .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                .show()
+        }
+
+        fun showRenameProfileDialog(sp: SavedProfile) {
+            val wrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(12), dp(18), dp(4))
+            }
+            val etName = EditText(ctx).apply {
+                setText(sp.name)
+                setSelection(0, text.length)
+                isSingleLine = true
+            }
+            wrap.addView(etName)
+            themedDialog(ctx)
+                .setTitle("Ganti Nama Profil")
+                .setView(wrap)
+                .setPositiveButton("Simpan") { _, _ ->
+                    val name = etName.text.toString().trim()
+                    if (name.isNotEmpty()) {
+                        ProfileStore.renameProfile(ctx, sp.id, name)
+                        Toast.makeText(ctx, "Nama diubah: $name", Toast.LENGTH_SHORT).show()
+                    }
+                    showProfileManagerDialog()
+                }
+                .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                .show()
+        }
+
+        fun showProfileItemActions(sp: SavedProfile) {
+            val actions = arrayOf(
+                "Muat ke Form",
+                "Simpan / Timpa dengan Form Saat Ini",
+                "Ganti Nama",
+                "Hapus"
+            )
+            themedDialog(ctx)
+                .setTitle(sp.name)
+                .setItems(actions) { _, which ->
+                    when (which) {
+                        0 -> {
+                            if (isVpnLocked()) {
+                                toastLocked()
+                                return@setItems
+                            }
+                            val targetTab = when {
+                                sp.profile.activeMode == "xray" -> "xray"
+                                sp.profile.activeMode == "dnstt" -> "dnstt"
+                                sp.profile.domain.isBlank() && sp.profile.vlessAddress.isNotBlank() -> "xray"
+                                else -> "dnstt"
+                            }
+                            val loaded = sp.profile.copy(
+                                activeMode = targetTab,
+                                darkTheme = isDarkTheme(),
+                                autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+                                autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+                                autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+                                reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
+                            )
+                            applyProfileToUi(loaded)
+                            ProfileStore.save(ctx, loaded)
+                            ProfileStore.setActiveProfileId(ctx, sp.id)
+                            switchTab(targetTab, persist = false, saveCurrent = false)
+                            Toast.makeText(ctx, "Profil dimuat: ${sp.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        1 -> {
+                            val cur = currentProfile()
+                            ProfileStore.updateProfile(ctx, sp.id, sp.name, cur)
+                            ProfileStore.setActiveProfileId(ctx, sp.id)
+                            ProfileStore.save(ctx, cur)
+                            Toast.makeText(ctx, "Profil diperbarui: ${sp.name}", Toast.LENGTH_SHORT).show()
+                            showProfileManagerDialog()
+                        }
+                        2 -> showRenameProfileDialog(sp)
+                        3 -> {
+                            themedDialog(ctx)
+                                .setTitle("Hapus Profil")
+                                .setMessage("Hapus akun \"${sp.name}\"?")
+                                .setPositiveButton("Hapus") { _, _ ->
+                                    ProfileStore.deleteProfile(ctx, sp.id)
+                                    Toast.makeText(ctx, "Profil dihapus", Toast.LENGTH_SHORT).show()
+                                    showProfileManagerDialog()
+                                }
+                                .setNegativeButton("Batal") { _, _ -> showProfileManagerDialog() }
+                                .show()
+                        }
+                    }
+                }
+                .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                .show()
+        }
+
+        val list = ProfileStore.listProfiles(ctx)
+        val activeId = ProfileStore.getActiveProfileId(ctx)
+        val builder = themedDialog(ctx)
+            .setTitle("Kelola Profil (${list.size})")
+
+        if (list.isEmpty()) {
+            builder.setMessage("Belum ada akun server tersimpan. Tekan \"+ Simpan\" untuk menambahkan konfigurasi di form.")
+        } else {
+            val adapter = object : android.widget.ArrayAdapter<SavedProfile>(
+                ctx,
+                android.R.layout.simple_list_item_2,
+                android.R.id.text1,
+                list
+            ) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val v = convertView ?: android.view.LayoutInflater.from(parent.context)
+                        .inflate(android.R.layout.simple_list_item_2, parent, false)
+                    val item = list[position]
+                    val isActive = item.id == activeId
+                    val tv1 = v.findViewById<TextView>(android.R.id.text1)
+                    val tv2 = v.findViewById<TextView>(android.R.id.text2)
+                    tv1.text = if (isActive) "● ${item.name} (aktif)" else "○ ${item.name}"
+                    tv1.typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    tv2.text = ProfileStore.summary(item.profile)
+                    return v
+                }
+            }
+            builder.setAdapter(adapter) { _, which ->
+                list.getOrNull(which)?.let { showProfileItemActions(it) }
+            }
+        }
+
+        builder
+            .setPositiveButton("+ Simpan") { _, _ -> showSaveNewProfileDialog() }
+            .setNeutralButton("Aksi") { _, _ ->
+                val extras = arrayOf(
+                    "Kosongkan Form (Akun Baru)",
+                    "Impor Link ke Daftar"
+                )
+                themedDialog(ctx)
+                    .setTitle("Aksi Profil")
+                    .setItems(extras) { _, which ->
+                        when (which) {
+                            0 -> {
+                                if (isVpnLocked()) {
+                                    toastLocked()
+                                    return@setItems
+                                }
+                                val fresh = TunnelProfile(
+                                    activeMode = activeTab,
+                                    darkTheme = isDarkTheme(),
+                                    autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
+                                    autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
+                                    autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
+                                    reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
+                                )
+                                applyProfileToUi(fresh)
+                                ProfileStore.setActiveProfileId(ctx, "")
+                                Toast.makeText(ctx, "Form dikosongkan untuk akun baru", Toast.LENGTH_SHORT).show()
+                            }
+                            1 -> showImportDialog()
+                        }
+                    }
+                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
+                    .show()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
     private fun showSettingsDialog() {
         val ctx = this
         val dp = { v: Int ->
@@ -1496,197 +1689,6 @@ class MainActivity : Activity() {
                 .show()
         }
 
-        fun showProfileManagerDialog() {
-            fun showSaveNewProfileDialog() {
-                val cur = currentProfile()
-                val wrap = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(12), dp(18), dp(4))
-                }
-                val lbl = TextView(ctx).apply {
-                    text = "Nama akun server (${ProfileStore.summary(cur)})"
-                    textSize = 12f
-                    setPadding(0, 0, 0, dp(4))
-                }
-                val etName = EditText(ctx).apply {
-                    hint = "mis. Kozel SG TLS"
-                    setText(ProfileStore.suggestName(cur))
-                    setSelection(0, text.length)
-                    isSingleLine = true
-                }
-                wrap.addView(lbl)
-                wrap.addView(etName)
-                themedDialog(ctx)
-                    .setTitle("Simpan Profil Baru")
-                    .setView(wrap)
-                    .setPositiveButton("Simpan") { _, _ ->
-                        val name = etName.text.toString().trim().ifEmpty { ProfileStore.suggestName(cur) }
-                        ProfileStore.addProfile(ctx, name, cur)
-                        Toast.makeText(ctx, "Profil ditambahkan: $name", Toast.LENGTH_SHORT).show()
-                        showProfileManagerDialog()
-                    }
-                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
-                    .show()
-            }
-
-            fun showRenameProfileDialog(sp: SavedProfile) {
-                val wrap = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18), dp(12), dp(18), dp(4))
-                }
-                val etName = EditText(ctx).apply {
-                    setText(sp.name)
-                    setSelection(0, text.length)
-                    isSingleLine = true
-                }
-                wrap.addView(etName)
-                themedDialog(ctx)
-                    .setTitle("Ganti Nama Profil")
-                    .setView(wrap)
-                    .setPositiveButton("Simpan") { _, _ ->
-                        val name = etName.text.toString().trim()
-                        if (name.isNotEmpty()) {
-                            ProfileStore.renameProfile(ctx, sp.id, name)
-                            Toast.makeText(ctx, "Nama diubah: $name", Toast.LENGTH_SHORT).show()
-                        }
-                        showProfileManagerDialog()
-                    }
-                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
-                    .show()
-            }
-
-            fun showProfileItemActions(sp: SavedProfile) {
-                val actions = arrayOf(
-                    "Muat ke Form",
-                    "Simpan / Timpa dengan Form Saat Ini",
-                    "Ganti Nama",
-                    "Hapus"
-                )
-                themedDialog(ctx)
-                    .setTitle(sp.name)
-                    .setItems(actions) { _, which ->
-                        when (which) {
-                            0 -> {
-                                if (isVpnLocked()) {
-                                    toastLocked()
-                                    return@setItems
-                                }
-                                val targetTab = when {
-                                    sp.profile.activeMode == "xray" -> "xray"
-                                    sp.profile.activeMode == "dnstt" -> "dnstt"
-                                    sp.profile.domain.isBlank() && sp.profile.vlessAddress.isNotBlank() -> "xray"
-                                    else -> "dnstt"
-                                }
-                                val loaded = sp.profile.copy(
-                                    activeMode = targetTab,
-                                    darkTheme = isDarkTheme(),
-                                    autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
-                                    autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
-                                    autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
-                                    reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
-                                )
-                                applyProfileToUi(loaded)
-                                ProfileStore.save(ctx, loaded)
-                                ProfileStore.setActiveProfileId(ctx, sp.id)
-                                switchTab(targetTab, persist = false, saveCurrent = false)
-                                Toast.makeText(ctx, "Profil dimuat: ${sp.name}", Toast.LENGTH_SHORT).show()
-                            }
-                            1 -> {
-                                val cur = currentProfile()
-                                ProfileStore.updateProfile(ctx, sp.id, sp.name, cur)
-                                ProfileStore.setActiveProfileId(ctx, sp.id)
-                                ProfileStore.save(ctx, cur)
-                                Toast.makeText(ctx, "Profil diperbarui: ${sp.name}", Toast.LENGTH_SHORT).show()
-                                showProfileManagerDialog()
-                            }
-                            2 -> showRenameProfileDialog(sp)
-                            3 -> {
-                                themedDialog(ctx)
-                                    .setTitle("Hapus Profil")
-                                    .setMessage("Hapus akun \"${sp.name}\"?")
-                                    .setPositiveButton("Hapus") { _, _ ->
-                                        ProfileStore.deleteProfile(ctx, sp.id)
-                                        Toast.makeText(ctx, "Profil dihapus", Toast.LENGTH_SHORT).show()
-                                        showProfileManagerDialog()
-                                    }
-                                    .setNegativeButton("Batal") { _, _ -> showProfileManagerDialog() }
-                                    .show()
-                            }
-                        }
-                    }
-                    .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
-                    .show()
-            }
-
-            val list = ProfileStore.listProfiles(ctx)
-            val activeId = ProfileStore.getActiveProfileId(ctx)
-            val builder = themedDialog(ctx)
-                .setTitle("Kelola Profil (${list.size})")
-
-            if (list.isEmpty()) {
-                builder.setMessage("Belum ada akun server tersimpan. Tekan \"+ Simpan\" untuk menambahkan konfigurasi di form.")
-            } else {
-                val adapter = object : android.widget.ArrayAdapter<SavedProfile>(
-                    ctx,
-                    android.R.layout.simple_list_item_2,
-                    android.R.id.text1,
-                    list
-                ) {
-                    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                        val v = convertView ?: android.view.LayoutInflater.from(parent.context)
-                            .inflate(android.R.layout.simple_list_item_2, parent, false)
-                        val item = list[position]
-                        val isActive = item.id == activeId
-                        val tv1 = v.findViewById<TextView>(android.R.id.text1)
-                        val tv2 = v.findViewById<TextView>(android.R.id.text2)
-                        tv1.text = if (isActive) "● ${item.name} (aktif)" else "○ ${item.name}"
-                        tv1.typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        tv2.text = ProfileStore.summary(item.profile)
-                        return v
-                    }
-                }
-                builder.setAdapter(adapter) { _, which ->
-                    list.getOrNull(which)?.let { showProfileItemActions(it) }
-                }
-            }
-
-            builder
-                .setPositiveButton("+ Simpan") { _, _ -> showSaveNewProfileDialog() }
-                .setNeutralButton("Aksi") { _, _ ->
-                    val extras = arrayOf(
-                        "Kosongkan Form (Akun Baru)",
-                        "Impor Link ke Daftar"
-                    )
-                    themedDialog(ctx)
-                        .setTitle("Aksi Profil")
-                        .setItems(extras) { _, which ->
-                            when (which) {
-                                0 -> {
-                                    if (isVpnLocked()) {
-                                        toastLocked()
-                                        return@setItems
-                                    }
-                                    val fresh = TunnelProfile(
-                                        activeMode = activeTab,
-                                        darkTheme = isDarkTheme(),
-                                        autoPingEnabled = prefs.getBoolean("auto_ping_enabled", true),
-                                        autoPingIntervalSec = prefs.getInt("auto_ping_interval_sec", prefs.getInt("auto_ping_interval", 30)).coerceIn(5, 300),
-                                        autoPingHost = (prefs.getString("auto_ping_host", "cp.cloudflare.com") ?: "cp.cloudflare.com").ifBlank { "cp.cloudflare.com" },
-                                        reconnectDelaySec = prefs.getInt("reconnect_delay", 3).coerceIn(1, 30)
-                                    )
-                                    applyProfileToUi(fresh)
-                                    ProfileStore.setActiveProfileId(ctx, "")
-                                    Toast.makeText(ctx, "Form dikosongkan untuk akun baru", Toast.LENGTH_SHORT).show()
-                                }
-                                1 -> showImportDialog()
-                            }
-                        }
-                        .setNegativeButton("Kembali") { _, _ -> showProfileManagerDialog() }
-                        .show()
-                }
-                .setNegativeButton("Tutup", null)
-                .show()
-        }
 
         fun showTimeoutDialog() {
             val wrap = LinearLayout(ctx).apply {
