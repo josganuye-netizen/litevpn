@@ -238,11 +238,10 @@ class LiteVpnService : VpnService() {
             .addAddress("10.0.0.2", 32)
             .addRoute("0.0.0.0", 0)
         val isSshMode = profile.activeMode == "ssh" && profile.sshHost.isNotBlank()
-        if (isSshMode) {
+        val useMapDns = isSshMode || profile.activeMode == "dnstt"
+        if (useMapDns) {
             builder.addDnsServer("198.18.0.2")
-            LogStore.append(this, "TUN", "DNS mapdns aktif: 198.18.0.2 (mode SSH)")
-        } else if (resolverHost.isNotEmpty()) {
-            builder.addDnsServer(resolverHost)
+            LogStore.append(this, "TUN", "DNS mapdns aktif: 198.18.0.2 (mode ${profile.activeMode})")
         } else {
             builder.addDnsServer("1.1.1.1")
             builder.addDnsServer("1.0.0.1")
@@ -279,7 +278,7 @@ class LiteVpnService : VpnService() {
         }
         tunPfd = pfd
 
-        val mapDnsBlock = if (isSshMode) (
+        val mapDnsBlock = if (useMapDns) (
             "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n\n"
         ) else ""
         val yaml = File(cacheDir, "hev.yml")
