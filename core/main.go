@@ -260,6 +260,7 @@ func main() {
 			return startOneRingBridge(ctx, ln, target, cfg.VLESS.SNI)
 		})
 	} else {
+		_ = ln.Close()
 		bridgeHost, bridgePortStr = resolveDialHostPort(cfg.VLESS)
 	}
 

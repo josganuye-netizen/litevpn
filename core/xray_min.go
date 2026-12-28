@@ -83,12 +83,7 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 		}
 		tlsSettings = map[string]any{
 			"serverName":  serverName,
-			"alpn": func() []string {
-				if strings.EqualFold(strings.TrimSpace(v.Network), "grpc") {
-					return []string{"h2"}
-				}
-				return []string{"http/1.1"}
-			}(),
+			"alpn":        []string{"http/1.1"},
 			"fingerprint": "chrome",
 		}
 		certNames := []string{}
@@ -129,12 +124,6 @@ func startXrayMinimal(socksListen, bridgeHost, bridgePortStr string, v VlessCfg,
 			huSettings["host"] = wsHost
 		}
 		streamSettings["httpupgradeSettings"] = huSettings
-	case "grpc":
-		svcName := strings.TrimPrefix(wsPath, "/")
-		streamSettings["grpcSettings"] = map[string]any{
-			"serviceName": svcName,
-			"multiMode":   false,
-		}
 	default:
 		streamSettings["network"] = "ws"
 		wsSettings := map[string]any{"path": wsPath}
