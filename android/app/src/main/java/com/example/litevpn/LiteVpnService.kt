@@ -287,7 +287,11 @@ class LiteVpnService : VpnService() {
               address: 127.0.0.1
               udp: 'udp'
             misc:
-              task-stack-size: 32768
+              task-stack-size: 86016
+              connect-timeout: 10000
+              tcp-read-write-timeout: 60000
+              udp-read-write-timeout: 15000
+              max-session-count: 1000
               log-level: warn
             """.trimIndent()
         )

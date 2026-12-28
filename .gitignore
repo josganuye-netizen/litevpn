@@ -20,3 +20,5 @@ ssh_pw.json
 *.log
 *.tsv
 test_qtypes.sh
+probe_dpi*.py
+test443.py
