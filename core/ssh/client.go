@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	xssh "golang.org/x/crypto/ssh"
@@ -50,6 +51,7 @@ func Run(ctx context.Context, listenAddr string, opt Options, onReady func()) er
 	// Keepalive SSH agar tidak mudah putus saat idle
 	go func() {
 		t := time.NewTicker(25 * time.Second)
+		kaFail := 0
 		defer t.Stop()
 		for {
 			select {
@@ -57,8 +59,14 @@ func Run(ctx context.Context, listenAddr string, opt Options, onReady func()) er
 				return
 			case <-t.C:
 				if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
-					_ = ln.Close()
-					return
+					kaFail++
+					fmt.Printf("SSH keepalive gagal (%d/3): %v\n", kaFail, err)
+					if kaFail >= 3 {
+						_ = ln.Close()
+						return
+					}
+				} else {
+					kaFail = 0
 				}
 			}
 		}
@@ -137,6 +145,7 @@ func handleSOCKS5(local net.Conn, client *xssh.Client) {
 
 	remote, err := client.Dial("tcp", target)
 	if err != nil {
+		fmt.Printf("SSH dial gagal %s: %v\n", target, err)
 		_, _ = local.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
 	}
@@ -145,14 +154,21 @@ func handleSOCKS5(local net.Conn, client *xssh.Client) {
 	_, _ = local.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 	_ = local.SetDeadline(time.Time{})
 
-	done := make(chan struct{}, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
+		defer wg.Done()
 		_, _ = io.Copy(remote, local)
-		done <- struct{}{}
+		if cw, ok := remote.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
 	}()
 	go func() {
+		defer wg.Done()
 		_, _ = io.Copy(local, remote)
-		done <- struct{}{}
+		if cw, ok := local.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
 	}()
-	<-done
+	wg.Wait()
 }
