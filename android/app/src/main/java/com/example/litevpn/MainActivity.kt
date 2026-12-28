@@ -182,6 +182,12 @@ class MainActivity : Activity() {
             text = "Stop VPN"
             setOnClickListener { onStopClicked() }
         }
+        val btnProfiles = android.widget.Button(this).apply {
+            text = "★"
+            tag = "profiles_btn"
+            setOnClickListener { showProfileManagerDialog() }
+        }
+        topButtons.addView(btnProfiles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f))
         topButtons.addView(btnStart, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topButtons.addView(btnStop, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val btnSettings = android.widget.Button(this).apply {
@@ -1342,22 +1348,43 @@ class MainActivity : Activity() {
             gridCount++
         }
 
+        // Tombol Tema silinder (pill) di bagian atas
+        val themeRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.START
+            setPadding(0, 0, 0, dp(6))
+        }
+        val btnThemePill = TextView(ctx).apply {
+            text = if (isDarkTheme()) "☀  Mode Malam" else "🌙  Mode Siang"
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(if (isDarkTheme()) Color.parseColor("#E2E8F0") else Color.parseColor("#0F172A"))
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (isDarkTheme()) Color.parseColor("#1E293B") else Color.parseColor("#EEF2FF"))
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(1), Color.parseColor("#6366F1"))
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                toggleTheme()
+            }
+        }
+        themeRow.addView(btnThemePill)
+        listWrap.addView(themeRow)
+
         addSection("Konfigurasi")
+        addItem(
+            "Impor Link",
+            "VLESS, Xray, DNSTT, atau JSON ke form aktif",
+            accentHex = "#6366F1"
+        ) { showImportDialog() }
         addItem(
             title = "Export / Bagikan Config",
             desc = "Salin link dnstt://, vless://, Base64, atau bagikan JSON",
             accentHex = "#10B981",
             titleHex = "#34D399"
         ) { showExportDialog() }
-
-        addSection("Tampilan")
-        addItem(
-            title = if (isDarkTheme()) "Tema: Mode Malam" else "Tema: Mode Siang",
-            desc = if (isDarkTheme()) "Ketuk untuk beralih ke tema terang" else "Ketuk untuk beralih ke tema gelap",
-            accentHex = "#6366F1",
-            titleHex = if (isDarkTheme()) "#E2E8F0" else "#0F172A",
-            bgHex = if (isDarkTheme()) "#151D30" else "#EEF2FF"
-        ) { toggleTheme() }
 
         fun showInfoDialog() {
             val infoDlg = android.app.Dialog(ctx)
@@ -1434,22 +1461,36 @@ class MainActivity : Activity() {
                 setText(prefs.getInt("auto_ping_interval_sec", 30).toString())
                 setSelection(text.length)
             }
+            val lblTo = TextView(ctx).apply {
+                text = "Batas timeout koneksi / ping (detik, 3 - 120)"
+                textSize = 12f
+                setPadding(0, dp(10), 0, dp(4))
+            }
+            val etTo = EditText(ctx).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(prefs.getInt("custom_timeout_sec", 20).toString())
+                setSelection(text.length)
+            }
             wrap.addView(cbAuto)
             wrap.addView(lblInt)
             wrap.addView(etInt)
+            wrap.addView(lblTo)
+            wrap.addView(etTo)
             themedDialog(ctx)
-                .setTitle("Auto Ping")
+                .setTitle("Auto Ping & Timeout")
                 .setView(wrap)
                 .setNeutralButton("Ping Sekarang") { _, _ -> triggerManualPing() }
                 .setPositiveButton("Simpan") { _, _ ->
                     val sec = etInt.text.toString().trim().toIntOrNull()?.coerceIn(5, 300) ?: 30
+                    val toSec = etTo.text.toString().trim().toIntOrNull()?.coerceIn(3, 120) ?: 20
                     prefs.edit()
                         .putBoolean("auto_ping_enabled", cbAuto.isChecked)
                         .putInt("auto_ping_interval_sec", sec)
                         .putInt("auto_ping_interval", sec)
+                        .putInt("custom_timeout_sec", toSec)
                         .apply()
                     val st = if (cbAuto.isChecked) "ON (${sec}s)" else "OFF"
-                    Toast.makeText(ctx, "Auto Ping: $st", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Auto Ping: $st • Timeout: ${toSec}s", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Batal", null)
                 .show()
@@ -1678,8 +1719,8 @@ class MainActivity : Activity() {
 
         addSection("UMUM")
         addItem(
-            "Auto Ping",
-            if (autoPingOn) "Aktif (${autoPingSec}s) • ketuk untuk atur / ping manual" else "Nonaktif • ketuk untuk aktifkan / ping manual",
+            "Auto Ping & Timeout",
+            if (autoPingOn) "Ping ${autoPingSec}s • Timeout ${customTimeoutSec}s" else "Ping OFF • Timeout ${customTimeoutSec}s",
             accentHex = "#06B6D4"
         ) { showAutoPingDialog() }
         addItem(
@@ -1757,48 +1798,10 @@ class MainActivity : Activity() {
                 .setNegativeButton("Batal", null)
                 .show()
         }
-        addItem(
-            "Impor Link",
-            "VLESS, Xray, DNSTT, atau JSON ke form aktif",
-            accentHex = "#6366F1"
-        ) { showImportDialog() }
-        val savedProfiles = ProfileStore.listProfiles(ctx)
-        val activeSavedId = ProfileStore.getActiveProfileId(ctx)
-        val activeSaved = savedProfiles.firstOrNull { it.id == activeSavedId }
-        val profileDesc = when {
-            savedProfiles.isEmpty() -> "Belum ada akun tersimpan • ketuk untuk simpan"
-            activeSaved != null -> "${savedProfiles.size} akun • Aktif: ${activeSaved.name}"
-            else -> "${savedProfiles.size} akun tersimpan • ketuk untuk pilih / kelola"
-        }
-        addItem(
-            "Kelola Profil",
-            profileDesc,
-            accentHex = "#10B981"
-        ) { showProfileManagerDialog() }
-
-        addSection("XRAY / VLESS")
-        addItem(
-            "Timeout Kustom",
-            "Batas waktu ping/koneksi saat ini: ${customTimeoutSec} detik"
-        ) { showTimeoutDialog() }
-        addItem(
-            "Reset Field Payload",
-            "Kosongkan isi Custom Payload",
-            accentHex = "#7F1D1D",
-            titleHex = "#FCA5A5",
-            bgHex = "#1E141A"
-        ) {
-            if (isVpnLocked()) {
-                toastLocked()
-                return@addItem
-            }
-            etPayload.setText("")
-            updatePayloadProxyCards()
-            Toast.makeText(ctx, "Payload direset", Toast.LENGTH_SHORT).show()
-        }
+        addSection("RESET")
         addItem(
             "Bersihkan Input Xray / VLESS",
-            "Kosongkan host, UUID, WS, SNI, payload, TLS (port 443, path /ws)",
+            "Kosongkan host, UUID, WS, SNI, payload, TLS",
             accentHex = "#7F1D1D",
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
@@ -1820,11 +1823,9 @@ class MainActivity : Activity() {
             updateTlsBoxUi()
             Toast.makeText(ctx, "Input Xray / VLESS dibersihkan", Toast.LENGTH_SHORT).show()
         }
-
-        addSection("DNSTT")
         addItem(
             "Bersihkan Input DNSTT",
-            "Kosongkan domain, pubkey, resolver; reset mode & qtype",
+            "Kosongkan domain, pubkey, resolver & qtype",
             accentHex = "#7F1D1D",
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
