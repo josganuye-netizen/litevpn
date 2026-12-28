@@ -1846,7 +1846,77 @@ class MainActivity : Activity() {
             Toast.makeText(ctx, "Input DNSTT dibersihkan", Toast.LENGTH_SHORT).show()
         }
 
-        addSection("LAINNYA")
+        addSection("TOOLS")
+            val autoAirplaneOn = prefs.getBoolean("auto_airplane_3x", false)
+            val a11yReady = AirplaneAccessibilityService.isEnabled()
+            addItem(
+                "Mode Pesawat Otomatis",
+                when {
+                    !a11yReady -> "Izin Aksesibilitas belum aktif • ketuk untuk atur"
+                    autoAirplaneOn -> "Aktif (otomatis saat 3x ping timeout)"
+                    else -> "Nonaktif • ketuk untuk aktifkan"
+                },
+                accentHex = "#F59E0B"
+            ) {
+                if (!AirplaneAccessibilityService.isEnabled()) {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    Toast.makeText(ctx, "Aktifkan LiteVPN di menu Aksesibilitas", Toast.LENGTH_LONG).show()
+                } else {
+                    val next = !prefs.getBoolean("auto_airplane_3x", false)
+                    prefs.edit().putBoolean("auto_airplane_3x", next).apply()
+                    Toast.makeText(ctx, if (next) "Mode Pesawat 3x timeout: ON" else "Mode Pesawat 3x timeout: OFF", Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
+                    showSettingsDialog()
+                }
+            }
+            addItem(
+                "Scan IP Hunter",
+                "Cek prefix IP seluler & pemicu refresh IP",
+                accentHex = "#0EA5E9"
+            ) {
+                val wrap = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(12), dp(18), dp(4))
+                }
+                val etPrefix = EditText(ctx).apply {
+                    hint = "Contoh: 10.12, 100.64"
+                    setText(prefs.getString("ip_hunter_prefix", "") ?: "")
+                }
+                val tvResult = TextView(ctx).apply {
+                    text = "IP aktif: " + getLocalMobileIps().ifEmpty { listOf("tidak terdeteksi") }.joinToString(", ")
+                    textSize = 12f
+                    setPadding(0, dp(8), 0, 0)
+                }
+                wrap.addView(etPrefix)
+                wrap.addView(tvResult)
+                android.app.AlertDialog.Builder(ctx)
+                    .setTitle("Scan IP Hunter")
+                    .setView(wrap)
+                    .setPositiveButton("Cek IP") { _, _ ->
+                        val raw = etPrefix.text.toString().trim()
+                        prefs.edit().putString("ip_hunter_prefix", raw).apply()
+                        val prefixes = raw.split(",", " ").map { it.trim() }.filter { it.isNotEmpty() }
+                        val ips = getLocalMobileIps()
+                        val hit = ips.firstOrNull { ip -> prefixes.any { ip.startsWith(it) } }
+                        val msg = when {
+                            ips.isEmpty() -> "IP seluler tidak ditemukan"
+                            hit != null -> "MATCH: $hit"
+                            else -> "Belum cocok (IP: ${ips.joinToString(", ")})"
+                        }
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    }
+                    .setNeutralButton("Mode Pesawat") { _, _ ->
+                        if (!AirplaneAccessibilityService.triggerToggle(4000L)) {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            Toast.makeText(ctx, "Aktifkan Aksesibilitas dulu", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(ctx, "Menjalankan toggle mode pesawat...", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNegativeButton("Tutup", null)
+                    .show()
+            }
+            addSection("LAINNYA")
         addItem(
             "Info Versi & Fitur",
             "Detail engine dan fitur JOOS LITE VPN"
@@ -3331,5 +3401,25 @@ class MainActivity : Activity() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(this, "Disalin ke clipboard!", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun getLocalMobileIps(): List<String> {
+        val result = mutableListOf<String>()
+        try {
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                if (iface.name.startsWith("tun")) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (!addr.isLoopbackAddress && addr is java.net.Inet4Address) {
+                        result.add("${addr.hostAddress} (${iface.name})")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return result
     }
 }
