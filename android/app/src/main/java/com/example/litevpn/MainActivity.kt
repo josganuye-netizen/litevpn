@@ -2844,7 +2844,7 @@ class MainActivity : Activity() {
             etSshWsPath.setText(o.optString("ws_path", "/").ifBlank { "/" })
             val loadedPayload = o.optString("payload", "")
             etSshPayload.setText(loadedPayload)
-            sshPayloadEnabled = loadedPayload.isNotBlank()
+            sshPayloadEnabled = if (o.has("payload_enabled")) o.optBoolean("payload_enabled", true) else loadedPayload.isNotBlank()
             prefsPayload.edit().putBoolean("ssh_payload_enabled", sshPayloadEnabled).apply()
             renderPayloadToggle()
             val m = o.optString("mode", "ws").lowercase(Locale.ROOT).let { if (it in modes) it else "ws" }
@@ -2937,6 +2937,7 @@ class MainActivity : Activity() {
                     .put("ws_host", etSshWsHost.text.toString().trim())
                     .put("ws_path", etSshWsPath.text.toString().trim().ifBlank { "/" })
                     .put("payload", etSshPayload.text.toString())
+                    .put("payload_enabled", sshPayloadEnabled)
                 val list = loadSshAccounts()
                 val dupIdx = list.indexOfFirst { it.optString("name") == name && it.optString("mode") == curMode }
                 if (dupIdx >= 0) list[dupIdx] = obj else list.add(0, obj)

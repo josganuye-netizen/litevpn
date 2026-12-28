@@ -157,17 +157,35 @@ func handleSOCKS5(local net.Conn, client *xssh.Client) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(remote, local)
+		copyWithIdle(remote, local, local, 120*time.Second)
 		if cw, ok := remote.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(local, remote)
+		copyWithIdle(local, remote, nil, 120*time.Second)
 		if cw, ok := local.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
 	}()
 	wg.Wait()
+}
+
+func copyWithIdle(dst io.Writer, src io.Reader, c net.Conn, idle time.Duration) {
+	buf := make([]byte, 32*1024)
+	for {
+		if c != nil {
+			_ = c.SetReadDeadline(time.Now().Add(idle))
+		}
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if rerr != nil {
+			return
+		}
+	}
 }
