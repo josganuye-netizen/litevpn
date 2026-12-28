@@ -2432,7 +2432,6 @@ class MainActivity : Activity() {
                             "ws" -> "80"
                             "tcp" -> "22"
                             else -> "443"
-                            else -> "443"
                         })
                     }
                     modeChips.forEach { (k, v) -> styleChip(v, k == m) }
