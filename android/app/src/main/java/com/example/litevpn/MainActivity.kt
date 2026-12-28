@@ -901,7 +901,7 @@ class MainActivity : Activity() {
                 is android.widget.Button -> {
                     val t = v.text.toString().uppercase(Locale.ROOT)
                     val tag = v.tag?.toString()
-                    if (tag == "tab_dnstt" || tag == "tab_xray" || (tag != "chip" && tag != "settings_btn" && "START" in t)) {
+                    if (tag == "tab_dnstt" || tag == "tab_xray" || tag == "tab_ssh" || (tag != "chip" && tag != "settings_btn" && "START" in t)) {
                         v.isEnabled = !locked
                         v.isClickable = !locked
                         v.alpha = dimAlpha
@@ -1089,10 +1089,10 @@ class MainActivity : Activity() {
         }
 
         ProfileStore.save(this, p)
-        val startLog = if (isDirectVless) {
-            "Tombol Start VPN ditekan (mode=direct ${p.vlessAddress}:${p.vlessPort} tls=${p.tls})"
-        } else {
-            "Tombol Start VPN ditekan (mode=dnstt qtype=${p.normalizedQtype()})"
+        val startLog = when {
+            isSshTab -> "Tombol Start VPN ditekan (mode=ssh/${p.sshMode} ${p.sshHost}:${p.sshPort})"
+            isDirectVless -> "Tombol Start VPN ditekan (mode=direct ${p.vlessAddress}:${p.vlessPort} tls=${p.tls})"
+            else -> "Tombol Start VPN ditekan (mode=dnstt qtype=${p.normalizedQtype()})"
         }
         LogStore.append(this, "UI", startLog)
         val prep = VpnService.prepare(this)
@@ -2399,8 +2399,8 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
         }
 
-        val modes = listOf("wss", "ws", "tls", "tcp")
-        var curMode = saved.sshMode.trim().lowercase(Locale.ROOT).let { if (it in modes) it else "wss" }
+        val modes = listOf("ws", "tls", "wss")
+        var curMode = saved.sshMode.trim().lowercase(Locale.ROOT).let { if (it in modes) it else "ws" }
         etSshMode = mkInput("", curMode).apply { visibility = View.GONE }
 
         val modeChips = linkedMapOf<String, android.widget.TextView>()
@@ -2431,6 +2431,7 @@ class MainActivity : Activity() {
                         etSshPort.setText(when (m) {
                             "ws" -> "80"
                             "tcp" -> "22"
+                            else -> "443"
                             else -> "443"
                         })
                     }
@@ -2747,8 +2748,107 @@ class MainActivity : Activity() {
             return true
         }
 
-        val btnPasteSsh = android.widget.TextView(this).apply {
-            text = "Paste SSH"
+        val prefsSsh = getSharedPreferences("litevpn_profile", MODE_PRIVATE)
+        val savedSshKey = "ssh_saved_accounts"
+        val sshListRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val sshListScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(sshListRow)
+        }
+
+        fun loadSshAccounts(): MutableList<org.json.JSONObject> {
+            val out = mutableListOf<org.json.JSONObject>()
+            val raw = prefsSsh.getString(savedSshKey, "[]") ?: "[]"
+            try {
+                val arr = org.json.JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { out.add(it) }
+                }
+            } catch (_: Throwable) {}
+            return out
+        }
+
+        fun saveSshAccounts(list: List<org.json.JSONObject>) {
+            val arr = org.json.JSONArray()
+            list.forEach { arr.put(it) }
+            prefsSsh.edit().putString(savedSshKey, arr.toString()).apply()
+        }
+
+        fun applySshAccount(o: org.json.JSONObject) {
+            etSshHost.setText(o.optString("host", ""))
+            etSshPort.setText(o.optInt("port", 443).toString())
+            etSshUser.setText(o.optString("user", ""))
+            etSshPassword.setText(o.optString("password", ""))
+            etSshProxyHost.setText(o.optString("proxy_host", ""))
+            val pp = o.optInt("proxy_port", 0)
+            etSshProxyPort.setText(if (pp in 1..65535) pp.toString() else "")
+            etSshSni.setText(o.optString("sni", ""))
+            etSshWsHost.setText(o.optString("ws_host", ""))
+            etSshWsPath.setText(o.optString("ws_path", "/").ifBlank { "/" })
+            etSshPayload.setText(o.optString("payload", ""))
+            val m = o.optString("mode", "ws").lowercase(Locale.ROOT).let { if (it in modes) it else "ws" }
+            curMode = m
+            etSshMode.setText(m)
+            modeChips.forEach { (k, v) -> styleChip(v, k == m) }
+            updateAdvLabel()
+            Toast.makeText(this@MainActivity, "Akun dimuat: ${o.optString("name")}", Toast.LENGTH_SHORT).show()
+        }
+
+        fun renderSshAccounts() {
+            sshListRow.removeAllViews()
+            val list = loadSshAccounts()
+            if (list.isEmpty()) {
+                sshListScroll.visibility = View.GONE
+                return
+            }
+            sshListScroll.visibility = View.VISIBLE
+            list.forEachIndexed { idx, o ->
+                val label = o.optString("name", o.optString("host", "SSH")).ifBlank { "SSH" }
+                val chip = android.widget.TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 11f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(android.graphics.Color.parseColor(chipInactiveText))
+                    background = mkBoxBg(chipInactiveBg, chipInactiveStroke, 8)
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    maxLines = 1
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        if (isVpnLocked()) { toastLocked(); return@setOnClickListener }
+                        applySshAccount(o)
+                    }
+                    setOnLongClickListener {
+                        if (isVpnLocked()) { toastLocked(); return@setOnLongClickListener true }
+                        themedDialog(this@MainActivity)
+                            .setTitle("Hapus akun SSH?")
+                            .setMessage("Hapus \"$label\" dari daftar tersimpan?")
+                            .setPositiveButton("Hapus") { _, _ ->
+                                val cur = loadSshAccounts()
+                                if (idx in cur.indices) {
+                                    cur.removeAt(idx)
+                                    saveSshAccounts(cur)
+                                    renderSshAccounts()
+                                }
+                            }
+                            .setNegativeButton("Batal", null)
+                            .show()
+                        true
+                    }
+                }
+                val clp = android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(6) }
+                sshListRow.addView(chip, clp)
+            }
+        }
+
+        val btnSaveSsh = android.widget.TextView(this).apply {
+            text = "Simpan Profil"
             textSize = 11f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(android.graphics.Color.parseColor(accentHex))
@@ -2758,24 +2858,33 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (isVpnLocked()) {
-                    toastLocked()
+                val host = etSshHost.text.toString().trim()
+                val user = etSshUser.text.toString().trim()
+                if (host.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "Isi Host / IP dulu", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
-                if (clipText.isBlank()) {
-                    Toast.makeText(this@MainActivity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                if (!parseSshText(clipText)) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Format tidak dikenali (pakai host:port@user:pass atau ssh://user:pass@host:port)",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+                val port = etSshPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 443
+                val name = if (user.isNotEmpty()) "$user@$host:$port" else "$host:$port"
+                val obj = org.json.JSONObject()
+                    .put("name", name)
+                    .put("host", host)
+                    .put("port", port)
+                    .put("user", user)
+                    .put("password", etSshPassword.text.toString())
+                    .put("mode", curMode)
+                    .put("proxy_host", etSshProxyHost.text.toString().trim())
+                    .put("proxy_port", etSshProxyPort.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0)
+                    .put("sni", etSshSni.text.toString().trim())
+                    .put("ws_host", etSshWsHost.text.toString().trim())
+                    .put("ws_path", etSshWsPath.text.toString().trim().ifBlank { "/" })
+                    .put("payload", etSshPayload.text.toString())
+                val list = loadSshAccounts()
+                val dupIdx = list.indexOfFirst { it.optString("name") == name && it.optString("mode") == curMode }
+                if (dupIdx >= 0) list[dupIdx] = obj else list.add(0, obj)
+                saveSshAccounts(list)
+                renderSshAccounts()
+                Toast.makeText(this@MainActivity, "Profil SSH disimpan: $name", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -2789,7 +2898,7 @@ class MainActivity : Activity() {
                 }
             )
             addView(
-                btnPasteSsh,
+                btnSaveSsh,
                 android.widget.LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2807,8 +2916,10 @@ class MainActivity : Activity() {
             addView(modeRow, rowGap)
             addView(etSshMode)
             addView(actionRow, rowGap)
+            addView(sshListScroll, rowGap)
             addView(advancedBox, mw)
         }
+        renderSshAccounts()
         val idx = parent.indexOfChild(xrayContainer)
         parent.addView(box, if (idx >= 0) idx + 1 else parent.childCount, mw)
         sshContainer = box
@@ -3039,14 +3150,17 @@ class MainActivity : Activity() {
                             v.background = rounded(cardColor, strokeColor, dpPx(8).toFloat())
                             lp?.setMargins(dpPx(3), dpPx(2), 0, dpPx(2))
                         }
-                        "tab_dnstt", "tab_xray" -> {
-                            val act = (v.tag == "tab_dnstt" && activeTab == "dnstt") || (v.tag == "tab_xray" && activeTab == "xray")
+                        "tab_dnstt", "tab_xray", "tab_ssh" -> {
+                            val act = (v.tag == "tab_dnstt" && activeTab == "dnstt") ||
+                                (v.tag == "tab_xray" && activeTab == "xray") ||
+                                (v.tag == "tab_ssh" && activeTab == "ssh")
                             v.isAllCaps = false; v.textSize = 11f
                             v.typeface = if (act) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                             v.setPadding(dpPx(6), dpPx(6), dpPx(6), dpPx(6))
+                            v.backgroundTintList = null
                             v.setTextColor(if (act) Color.parseColor(if (dark) "#F8FAFC" else "#1E1B4B") else textMuted)
                             v.background = rounded(Color.parseColor(if (act) (if (dark) "#17223B" else "#E0E7FF") else (if (dark) "#0F172A" else "#E2E8F0")), Color.parseColor(if (act) "#6366F1" else (if (dark) "#1E293B" else "#CBD5E1")), dpPx(8).toFloat())
-                            lp?.setMargins(if (v.tag == "tab_dnstt") 0 else dpPx(3), dpPx(2), if (v.tag == "tab_dnstt") dpPx(3) else 0, dpPx(3))
+                            lp?.setMargins(if (v.tag == "tab_dnstt") 0 else dpPx(3), dpPx(2), if (v.tag == "tab_ssh") 0 else dpPx(3), dpPx(3))
                         }
                         "mode_btn" -> {
                             v.isAllCaps = false; v.textSize = 11.5f; v.setPadding(dpPx(10), dpPx(6), dpPx(10), dpPx(6))
