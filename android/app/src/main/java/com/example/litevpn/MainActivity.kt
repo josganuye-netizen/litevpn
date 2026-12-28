@@ -409,6 +409,7 @@ class MainActivity : Activity() {
         tabRow.addView(btnTabDnstt, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         btnTabSsh = android.widget.Button(this).apply {
             text = "SSH"
+            tag = "tab_ssh"
             setOnClickListener { switchTab("ssh") }
         }
         tabRow.addView(btnTabXray, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1046,7 +1047,17 @@ class MainActivity : Activity() {
         }
         val p = currentProfile()
         val isXrayTab = activeTab == "xray"
-        if (isXrayTab) {
+        val isSshTab = activeTab == "ssh"
+        if (isSshTab) {
+            if (p.sshHost.isBlank()) {
+                Toast.makeText(this, "Isi SSH Host / IP", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (p.sshUser.isBlank()) {
+                Toast.makeText(this, "Isi Username SSH", Toast.LENGTH_SHORT).show()
+                return
+            }
+        } else if (isXrayTab) {
             if (p.vlessAddress.isBlank()) {
                 Toast.makeText(this, "Isi VLESS Address", Toast.LENGTH_SHORT).show()
                 return
@@ -1055,7 +1066,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Isi DNSTT Domain atau VLESS Address", Toast.LENGTH_SHORT).show()
             return
         }
-        val isDirectVless = isXrayTab || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+        val isDirectVless = isSshTab || isXrayTab || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
         if (!isDirectVless) {
             if (!LinkImporter.isValidPubkey(p.pubkeyHex)) {
                 val msg = "Pubkey harus 64 karakter hex (bukan UUID)"
@@ -1672,11 +1683,11 @@ class MainActivity : Activity() {
         ) { showAutoPingDialog() }
         addItem(
             "Transport Xray",
-            "Aktif: ${currentNet.uppercase(Locale.ROOT)} • ketuk untuk ganti (WS / HTTPUpgrade / gRPC)",
+            "Aktif: ${(if (currentNet in setOf("ws", "httpupgrade")) currentNet else "ws").uppercase(Locale.ROOT)} • ketuk untuk ganti (WS / HTTPUpgrade)",
             accentHex = "#8B5CF6"
         ) {
-            val opts = arrayOf("ws", "httpupgrade", "grpc")
-            val labels = arrayOf("WebSocket (WS) - default", "HTTPUpgrade (ringan)", "gRPC (HTTP/2)")
+            val opts = arrayOf("ws", "httpupgrade")
+            val labels = arrayOf("WebSocket (WS) - default", "HTTPUpgrade (ringan)")
             val curIdx = opts.indexOf(currentNet).coerceAtLeast(0)
             themedDialog(ctx)
                 .setTitle("Transport Xray")
@@ -2312,7 +2323,7 @@ class MainActivity : Activity() {
         if (sshContainer != null || !::xrayContainer.isInitialized) return
         val parent = xrayContainer.parent as? android.view.ViewGroup ?: return
         val saved = ProfileStore.load(this)
-        val dark = saved.darkTheme
+        val dark = isDarkTheme()
         val labelHex = if (dark) "#94A3B8" else "#475569"
         val textHex = if (dark) "#F1F5F9" else "#0F172A"
         val hintHex = if (dark) "#64748B" else "#94A3B8"
@@ -2320,6 +2331,9 @@ class MainActivity : Activity() {
         val inputStroke = if (dark) "#2A364B" else "#CBD5E1"
         val chipActiveBg = if (dark) "#0F766E" else "#0284C7"
         val chipActiveStroke = if (dark) "#2DD4BF" else "#0284C7"
+        val chipInactiveBg = if (dark) "#162032" else "#E2E8F0"
+        val chipInactiveStroke = if (dark) "#2A364B" else "#CBD5E1"
+        val chipInactiveText = if (dark) "#94A3B8" else "#334155"
         val accentHex = if (dark) "#38BDF8" else "#0284C7"
         val pasteBg = if (dark) "#1E293B" else "#E0F2FE"
 
@@ -2391,10 +2405,10 @@ class MainActivity : Activity() {
 
         val modeChips = linkedMapOf<String, android.widget.TextView>()
         fun styleChip(tv: android.widget.TextView, active: Boolean) {
-            tv.setTextColor(android.graphics.Color.parseColor(if (active) "#FFFFFF" else labelHex))
+            tv.setTextColor(android.graphics.Color.parseColor(if (active) "#FFFFFF" else chipInactiveText))
             tv.background = mkBoxBg(
-                if (active) chipActiveBg else inputBg,
-                if (active) chipActiveStroke else inputStroke
+                if (active) chipActiveBg else chipInactiveBg,
+                if (active) chipActiveStroke else chipInactiveStroke
             )
         }
         val modeRow = android.widget.LinearLayout(this).apply {
@@ -2495,7 +2509,6 @@ class MainActivity : Activity() {
             orientation = android.widget.LinearLayout.VERTICAL
             visibility = View.GONE
             addView(rowAdvHost, mw)
-            addView(wrapField("WS Path", etSshWsPath), rowGap)
             addView(wrapField("Custom Payload (opsional)", etSshPayload), rowGap)
         }
 
@@ -2514,14 +2527,12 @@ class MainActivity : Activity() {
             val tags = mutableListOf<String>()
             if (etSshSni.text.toString().isNotBlank()) tags.add("SNI")
             if (etSshWsHost.text.toString().isNotBlank()) tags.add("Host")
-            val wp = etSshWsPath.text.toString().trim()
-            if (wp.isNotEmpty() && wp != "/") tags.add(wp)
             if (etSshPayload.text.toString().isNotBlank()) tags.add("Payload")
             val arrow = if (advExpanded) "▾ " else "▸ "
             tvAdvToggle.text = if (tags.isNotEmpty()) {
                 arrow + "Lanjutan • ${tags.joinToString(", ")}"
             } else {
-                arrow + "Lanjutan (SNI / Path / Payload)"
+                arrow + "Lanjutan (SNI / Host / Payload)"
             }
         }
         updateAdvLabel()
@@ -2856,6 +2867,42 @@ class MainActivity : Activity() {
             }
         }
         applyModTheme()
+        // ssh-top-tab-style
+        val tabDark = isDarkTheme()
+        val tabDp = { v: Int ->
+            android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP,
+                v.toFloat(),
+                resources.displayMetrics
+            ).toInt()
+        }
+        fun styleTopTab(btn: android.widget.Button, selected: Boolean) {
+            btn.isAllCaps = false
+            val bg = if (selected) {
+                if (tabDark) "#0F766E" else "#0284C7"
+            } else {
+                if (tabDark) "#1E293B" else "#E2E8F0"
+            }
+            val stroke = if (selected) {
+                if (tabDark) "#2DD4BF" else "#0284C7"
+            } else {
+                if (tabDark) "#334155" else "#CBD5E1"
+            }
+            val fg = if (selected) "#FFFFFF" else if (tabDark) "#CBD5E1" else "#1E293B"
+            btn.backgroundTintList = null
+            btn.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = tabDp(10).toFloat()
+                setColor(android.graphics.Color.parseColor(bg))
+                setStroke(tabDp(1), android.graphics.Color.parseColor(stroke))
+            }
+            btn.setTextColor(android.graphics.Color.parseColor(fg))
+        }
+        if (::btnTabDnstt.isInitialized) styleTopTab(btnTabDnstt, activeTab == "dnstt")
+        if (::btnTabXray.isInitialized) styleTopTab(btnTabXray, activeTab == "xray")
+        if (::btnTabSsh.isInitialized) {
+            btnTabSsh.text = "SSH"
+            styleTopTab(btnTabSsh, activeTab == "ssh")
+        }
     }
 
     private fun updateTlsBoxUi() {

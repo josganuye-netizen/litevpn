@@ -49,7 +49,7 @@ data class TunnelProfile(
 
     fun normalizedProtocol(): String = protocol.trim().lowercase(Locale.ROOT).let { if (it in setOf("vmess", "trojan", "vless")) it else "vless" }
 
-    fun normalizedNetwork(): String = network.trim().lowercase(Locale.ROOT).let { if (it in setOf("ws", "httpupgrade", "grpc")) it else "ws" }
+    fun normalizedNetwork(): String = network.trim().lowercase(Locale.ROOT).let { if (it in setOf("ws", "httpupgrade")) it else "ws" }
 
     fun toCoreJson(resolverAddr: String): String {
         val dns = JSONObject()

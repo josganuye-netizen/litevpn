@@ -354,8 +354,10 @@ class LiteVpnService : VpnService() {
             val obj = org.json.JSONObject(baseJson)
             obj.put("adblock", adblockEnabled)
             val vObj = obj.optJSONObject("vless")
-            if (vObj != null && xrayNet in setOf("ws", "httpupgrade", "grpc")) {
+            if (vObj != null && xrayNet in setOf("ws", "httpupgrade")) {
                 vObj.put("network", xrayNet)
+            } else if (vObj != null && xrayNet == "grpc") {
+                vObj.put("network", "ws")
             }
             obj.toString()
         } catch (_: Throwable) {
