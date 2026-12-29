@@ -150,6 +150,8 @@ type XqUploadWindow struct {
 	count  int
 	adj    int           // rentang 0..1536, langkah ±256
 	srtt   time.Duration // EWMA alpha = 1/8
+	minRTT time.Duration
+	minAt  time.Time
 	active bool
 }
 
@@ -169,38 +171,43 @@ func (w *XqUploadWindow) RecordRTT(rtt time.Duration) time.Duration {
 }
 
 func (w *XqUploadWindow) Reply(now time.Time, rtt time.Duration) int {
-	if !w.active {
+	if !w.active || rtt <= 0 {
 		return 0
 	}
-	target := w.RecordRTT(rtt)
-
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if target <= 0 {
-		return w.adj
+	if w.srtt == 0 {
+		w.srtt = rtt
+	} else {
+		w.srtt = (7*w.srtt + rtt) / 8
+	}
+	if w.minRTT == 0 || rtt < w.minRTT || now.Sub(w.minAt) > 15*time.Second {
+		w.minRTT = rtt
+		w.minAt = now
 	}
 	if w.count == 0 {
 		w.start = now
 	}
 	w.count++
-	if w.count < 64 {
+	if w.count < 64 || now.Sub(w.start) < 200*time.Millisecond {
 		return w.adj
 	}
 
-	elapsed := now.Sub(w.start)
-	high := (3 * target) / 2 // 150% SRTT
-	if elapsed <= target {
+	up := (w.minRTT * 5) / 4   // <= 125% minRTT: jalur masih lega
+	down := (w.minRTT * 3) / 2 // > 150% minRTT: mulai antre, turunkan burst
+	if w.srtt <= up {
 		w.adj += 256
 		if w.adj > 1536 {
 			w.adj = 1536
 		}
-	} else if elapsed > high {
+	} else if w.srtt > down {
 		w.adj -= 256
 		if w.adj < 0 {
 			w.adj = 0
 		}
 	}
 	w.count = 0
+	w.start = now
 	return w.adj
 }
 
@@ -208,6 +215,12 @@ func (w *XqUploadWindow) CurrentAdj() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.adj
+}
+
+func (w *XqUploadWindow) Stats() (srtt, minRTT time.Duration, adj int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.srtt, w.minRTT, w.adj
 }
 
 // --- 5. SplitMix64 Masking (sesuai xq.Mask & xq.AppendMasked) ---
@@ -299,6 +312,13 @@ func NewMultiUDPConnBuf(n, bufBytes, recvQueue int) (*MultiUDPConn, error) {
 	return m, nil
 }
 
+// MultiUDPRecvDrops menghitung paket UDP masuk yang terbuang saat recvCh penuh.
+var MultiUDPRecvDrops atomic.Uint64
+
+var udpBufPool = sync.Pool{
+	New: func() any { return new([4096]byte) },
+}
+
 func (m *MultiUDPConn) readLoop(c *net.UDPConn) {
 	defer m.wg.Done()
 	buf := make([]byte, 4096)
@@ -310,12 +330,13 @@ func (m *MultiUDPConn) readLoop(c *net.UDPConn) {
 			}
 			continue
 		}
-		cp := make([]byte, n)
-		copy(cp, buf[:n])
+		bp := udpBufPool.Get().(*[4096]byte)
+		copy(bp[:n], buf[:n])
 		select {
-		case m.recvCh <- udpPacket{data: cp, addr: addr}:
+		case m.recvCh <- udpPacket{data: bp[:n], addr: addr}:
 		default:
-			// drop jika channel penuh agar tidak menahan readLoop
+			udpBufPool.Put(bp)
+			MultiUDPRecvDrops.Add(1)
 		}
 	}
 }
@@ -363,6 +384,9 @@ func (w multiUDPPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		return 0, nil, io.EOF
 	}
 	n := copy(p, data)
+	if cap(data) == 4096 {
+		udpBufPool.Put((*[4096]byte)(data[:4096]))
+	}
 	return n, addr, nil
 }
 

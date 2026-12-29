@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,18 +66,19 @@ type PollConfig struct {
 	DynamicPoll   bool
 }
 
-type rttSlot struct {
-	id   uint16
-	sent int64
-}
-
 type DNSPacketConn struct {
 	clientID turbotunnel.ClientID
 	domain   dns.Name
 	pollCfg  PollConfig
 	upWin    *XqUploadWindow
-	rttMu    sync.Mutex
-	rttSlots [2048]rttSlot
+	startTime   time.Time
+	rttSlots    [2048]atomic.Uint64
+	statTX      atomic.Uint64
+	statRX      atomic.Uint64
+	statRXData  atomic.Uint64
+	statRXBytes atomic.Uint64
+	statRC2     atomic.Uint64
+	statTXErr   atomic.Uint64
 	dynAdj         atomic.Int64
 	rcodeErrStreak atomic.Int64
 	backoffUntil   atomic.Int64
@@ -117,6 +117,7 @@ func NewDNSPacketConnCfg(transport net.PacketConn, addr net.Addr, domain dns.Nam
 	clientID := turbotunnel.NewClientID()
 	c := &DNSPacketConn{
 		clientID:        clientID,
+		startTime:       time.Now(),
 		domain:          domain,
 		pollCfg:         cfg,
 		upWin:           NewXqUploadWindow(cfg.DynamicPoll),
@@ -124,12 +125,15 @@ func NewDNSPacketConnCfg(transport net.PacketConn, addr net.Addr, domain dns.Nam
 		QueuePacketConn: turbotunnel.NewQueuePacketConn(clientID, 0),
 	}
 	log.Printf("dnstt poll cfg limit=%d init=%v max=%v burst=%d dyn=%v", cfg.PollLimit, cfg.InitPollDelay, cfg.MaxPollDelay, cfg.BurstPoll, cfg.DynamicPoll)
+	doneCh := make(chan struct{})
 	go func() {
+		defer close(doneCh)
 		err := c.recvLoop(transport)
 		if err != nil {
 			log.Printf("recvLoop: %v", err)
 		}
 	}()
+	go c.statLoop(doneCh)
 	go func() {
 		err := c.sendLoop(transport, addr)
 		if err != nil {
@@ -272,28 +276,27 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 			continue
 		}
 
-		if c.pollCfg.DynamicPoll && resp.Flags&0x8000 == 0x8000 {
-			slot := int(resp.ID & 2047)
-			now := time.Now()
-			var sentNs int64
-			c.rttMu.Lock()
-			ent := c.rttSlots[slot]
-			if ent.sent > 0 && ent.id == resp.ID {
-				sentNs = ent.sent
-				c.rttSlots[slot].sent = 0
-			}
-			c.rttMu.Unlock()
-			if sentNs > 0 {
-				rtt := now.Sub(time.Unix(0, sentNs))
-				if rtt > 0 && rtt < 15*time.Second {
-					c.dynAdj.Store(int64(c.upWin.Reply(now, rtt)))
+		if resp.Flags&0x8000 == 0x8000 {
+			c.statRX.Add(1)
+			if c.pollCfg.DynamicPoll {
+				slot := int(resp.ID & 2047)
+				if packed := c.rttSlots[slot].Load(); packed != 0 && uint16(packed>>48) == resp.ID {
+					if c.rttSlots[slot].CompareAndSwap(packed, 0) {
+						now := time.Now()
+						sentUs := int64(packed & 0x0000ffffffffffff)
+						nowUs := int64(now.Sub(c.startTime)/time.Microsecond) + 1
+						if delta := nowUs - sentUs; delta > 0 {
+							rtt := time.Duration(delta) * time.Microsecond
+							if rtt < 15*time.Second {
+								c.dynAdj.Store(int64(c.upWin.Reply(now, rtt)))
+							}
+						}
+					}
 				}
 			}
-		}
-
-		if resp.Flags&0x8000 == 0x8000 {
 			rcode := resp.Flags & 0x000f
 			if rcode == 2 {
+				c.statRC2.Add(1)
 				streak := c.rcodeErrStreak.Add(1)
 				shift := streak - 1
 				if shift > 4 {
@@ -328,6 +331,8 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 		}
 
 		if any {
+			c.statRXData.Add(1)
+			c.statRXBytes.Add(uint64(len(payload)))
 			burst := c.pollCfg.BurstPoll
 			if c.pollCfg.DynamicPoll {
 				burst += int(c.dynAdj.Load() / 512)
@@ -482,17 +487,18 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 
 	if c.pollCfg.DynamicPoll {
 		slot := int(id & 2047)
-		c.rttMu.Lock()
-		c.rttSlots[slot] = rttSlot{id: id, sent: time.Now().UnixNano()}
-		c.rttMu.Unlock()
+		us := uint64(time.Since(c.startTime)/time.Microsecond) + 1
+		c.rttSlots[slot].Store((uint64(id) << 48) | (us & 0x0000ffffffffffff))
 	}
 	_, err = transport.WriteTo(buf, addr)
 	if err == nil {
+		c.statTX.Add(1)
 		tx := diagTX.Add(1)
 		if tx <= 5 || tx%500 == 0 {
 			log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType())
 		}
 	} else {
+		c.statTXErr.Add(1)
 		diagLogDrop(fmt.Sprintf("tx-err: %v", err))
 	}
 	return err
@@ -566,6 +572,45 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 			}
 			log.Printf("send: %v", err)
 			continue
+		}
+	}
+}
+
+func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	var pTX, pRX, pData, pBytes, pRC2, pTXErr uint64
+	pRDrop := MultiUDPRecvDrops.Load()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			tx := c.statTX.Load()
+			rx := c.statRX.Load()
+			data := c.statRXData.Load()
+			rxB := c.statRXBytes.Load()
+			rc2 := c.statRC2.Load()
+			txe := c.statTXErr.Load()
+			rdrop := MultiUDPRecvDrops.Load()
+			dTX, dRX, dData, dBytes := tx-pTX, rx-pRX, data-pData, rxB-pBytes
+			dRC2, dTXErr, dRDrop := rc2-pRC2, txe-pTXErr, rdrop-pRDrop
+			pTX, pRX, pData, pBytes = tx, rx, data, rxB
+			pRC2, pTXErr, pRDrop = rc2, txe, rdrop
+			if dTX == 0 && dRX == 0 && dRDrop == 0 && dTXErr == 0 {
+				continue
+			}
+			srtt, minRTT, adj := c.upWin.Stats()
+			burst := c.pollCfg.BurstPoll
+			if c.pollCfg.DynamicPoll {
+				burst += adj / 512
+				if burst > 6 {
+					burst = 6
+				}
+			}
+			log.Printf("dnstt stat tx=%d rx=%d data=%d rxKB=%.0f rc2=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d",
+				dTX, dRX, dData, float64(dBytes)/1024.0, dRC2, dRDrop, dTXErr,
+				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst)
 		}
 	}
 }
