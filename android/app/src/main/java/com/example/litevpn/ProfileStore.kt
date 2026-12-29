@@ -361,6 +361,8 @@ object ProfileStore {
         saveList(context, list)
         if (getActiveProfileId(context) == id) {
             setActiveProfileId(context, "")
+            val cur = load(context)
+            save(context, TunnelProfile(activeMode = cur.activeMode, darkTheme = cur.darkTheme))
         }
         return true
     }

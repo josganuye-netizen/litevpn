@@ -123,9 +123,10 @@ object LinkImporter {
                             if (decoded.contains("&") || !decoded.contains("\n")) parseQuery(decoded, state)
                             parseKeyValueLines(decoded, state)
                         }
-                        !body.contains("@") -> {
-    val left = safeDecode(body.substringBefore("@")).trim()
-    val right = safeDecode(body.substringAfter("@")).trim().substringBefore("/").substringBefore(":")
+                        body.contains("@") || body.contains("%40", ignoreCase = true) -> {
+                            val bodyAt = body.replace("%40", "@", ignoreCase = true)
+                            val left = safeDecode(bodyAt.substringBefore("@")).trim()
+                            val right = safeDecode(bodyAt.substringAfter("@")).trim().substringBefore("/").substringBefore(":")
     if (hex64.matches(left)) {
         applyField("pubkey", left, state)
         if (right.contains(".")) applyField("domain", right, state)
@@ -322,19 +323,19 @@ body.contains(".") -> {
         if (valTrim.isEmpty()) return
 
         when (key) {
-            "domain", "ns", "nsdomain", "nameserver", "dnsdomain", "serverdomain", "dnsttdomain", "slowdns" -> {
-                if (!valTrim.contains(" ") && valTrim.contains(".")) {
+            "domain", "ns", "nsdomain", "nameserver", "dnsdomain", "serverdomain", "dnsttdomain", "slowdns", "nsdomaintunnel" -> {
+                if (!valTrim.contains(" ") && !valTrim.contains("@") && valTrim.contains(".")) {
                     state.p = state.p.copy(domain = valTrim)
                     state.applied.add("domain")
                 }
             }
-            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "serverpubkey", "dnsttkey", "dnsttpubkey", "slowdnskey", "key", "dnskey" -> {
+            "pubkeyhex", "pubkey", "pub", "publickey", "pk", "serverkey", "serverpubkey", "dnsttkey", "dnsttpubkey", "slowdnskey", "key", "dnskey", "publickey1ft" -> {
                 if (hex64.matches(valTrim)) {
                     state.p = state.p.copy(pubkeyHex = valTrim.lowercase(Locale.ROOT))
                     state.applied.add("pubkey")
                 }
             }
-            "resolver", "dnsserver", "dnsip", "nameserverip", "udp", "udpdns", "resolverip", "ipresolver", "resolveraddr", "dnsaddr", "dns", "nsip" -> {
+            "resolver", "dnsserver", "dnsip", "nameserverip", "udp", "udpdns", "resolverip", "ipresolver", "resolveraddr", "dnsaddr", "dns", "nsip", "dnsresolver" -> {
                 val normalized = normalizeResolverWithPort(valTrim)
                 if (normalized != null) {
                     state.p = state.p.copy(manualResolver = normalized, resolverMode = "manual")
@@ -342,7 +343,14 @@ body.contains(".") -> {
                 }
             }
             "qtype", "querytype", "recordtype", "dnstype" -> {
-                val upper = valTrim.uppercase(Locale.ROOT)
+                val rawUpper = valTrim.uppercase(Locale.ROOT)
+                val normUpper = when (rawUpper) {
+                    "16", "TYPE16" -> "TXT"
+                    "64", "TYPE64" -> "TYPE64"
+                    "65", "TYPE65" -> "TYPE65"
+                    else -> rawUpper
+                }
+                val upper = if (isValidQtype(normUpper)) normUpper else rawUpper
                 if (isValidQtype(upper)) {
                     state.p = state.p.copy(qtype = upper)
                     state.applied.add("qtype")

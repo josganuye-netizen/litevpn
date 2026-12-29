@@ -769,6 +769,7 @@ class MainActivity : Activity() {
                     val targetTab = when {
                         hasDnstt && !hasVless -> "dnstt"
                         hasVless && !hasDnstt -> "xray"
+                        hasDnstt && ("domain" in res.appliedFields || "pubkey" in res.appliedFields) -> "dnstt"
                         ("vless" in fmt || "vmess" in fmt || "trojan" in fmt) && "dnstt" !in fmt && "maxdns" !in fmt && "slowdns" !in fmt -> "xray"
                         "dnstt" in fmt || "maxdns" in fmt || "slowdns" in fmt -> "dnstt"
                         else -> activeTab
@@ -804,9 +805,11 @@ class MainActivity : Activity() {
                     )
                     applyProfileToUi(finalProfile)
                     if (cbSaveList.isChecked) {
-                        ProfileStore.addProfile(this, ProfileStore.suggestName(finalProfile), finalProfile)
+                        val saved = ProfileStore.addProfile(this, ProfileStore.suggestName(finalProfile), finalProfile)
+                        ProfileStore.setActiveProfileId(this, saved.id)
                     } else {
                         ProfileStore.save(this, finalProfile)
+                        ProfileStore.setActiveProfileId(this, "")
                     }
                     switchTab(targetTab, persist = true, saveCurrent = false)
                     val msg = "Diimpor (${res.detectedFormat}) -> tab ${targetTab.uppercase(Locale.ROOT)}: ${res.appliedFields.joinToString(", ")}"
