@@ -110,7 +110,7 @@ class MainActivity : Activity() {
     private lateinit var logScroll: ScrollView
 
     private val resolverModes = listOf("auto", "auto_fallback", "manual")
-    private val qtypePresets = listOf("TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "PTR", "SRV", "SOA", "ANY", "Custom")
+    private val qtypePresets = listOf("TXT", "HTTPS", "SVCB", "OPENPGPKEY", "TLSA", "SSHFP", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "PTR", "SRV", "SOA", "ANY", "Custom")
     private val presets = listOf("eco", "balanced", "turbo")
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -679,7 +679,16 @@ class MainActivity : Activity() {
     }
 
     private fun applyQtypeToUi(qtype: String) {
-        val norm = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
+        val raw = qtype.trim().uppercase(Locale.ROOT).ifEmpty { "TXT" }
+        val norm = when (raw) {
+            "16", "TYPE16" -> "TXT"
+            "44", "TYPE44" -> "SSHFP"
+            "52", "TYPE52" -> "TLSA"
+            "61", "TYPE61" -> "OPENPGPKEY"
+            "64", "TYPE64" -> "SVCB"
+            "65", "TYPE65" -> "HTTPS"
+            else -> raw
+        }
         val idx = qtypePresets.indexOf(norm)
         ignoreQtypeSpinner = true
         spQtype.setSelection(if (idx >= 0) idx else qtypePresets.indexOf("Custom").coerceAtLeast(0))

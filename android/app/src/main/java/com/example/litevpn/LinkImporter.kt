@@ -346,8 +346,11 @@ body.contains(".") -> {
                 val rawUpper = valTrim.uppercase(Locale.ROOT)
                 val normUpper = when (rawUpper) {
                     "16", "TYPE16" -> "TXT"
-                    "64", "TYPE64" -> "TYPE64"
-                    "65", "TYPE65" -> "TYPE65"
+                    "44", "TYPE44" -> "SSHFP"
+                    "52", "TYPE52" -> "TLSA"
+                    "61", "TYPE61" -> "OPENPGPKEY"
+                    "64", "TYPE64" -> "SVCB"
+                    "65", "TYPE65" -> "HTTPS"
                     else -> rawUpper
                 }
                 val upper = if (isValidQtype(normUpper)) normUpper else rawUpper
