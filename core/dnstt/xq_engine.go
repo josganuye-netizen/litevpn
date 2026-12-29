@@ -152,6 +152,7 @@ type XqUploadWindow struct {
 	srtt   time.Duration // EWMA alpha = 1/8
 	minRTT time.Duration
 	minAt  time.Time
+	nextMin time.Duration
 	active bool
 }
 
@@ -184,9 +185,13 @@ func (w *XqUploadWindow) Reply(now time.Time, rtt time.Duration) int {
 	} else {
 		w.srtt = (7*w.srtt + rtt) / 8
 	}
-	if w.minRTT == 0 || rtt < w.minRTT || now.Sub(w.minAt) > 15*time.Second {
-		w.minRTT = rtt
-		w.minAt = now
+	if w.minRTT == 0 || rtt < w.minRTT {
+		w.minRTT, w.nextMin, w.minAt = rtt, 0, now
+	} else {
+		if w.nextMin == 0 || rtt < w.nextMin { w.nextMin = rtt }
+		if now.Sub(w.minAt) > 60*time.Second {
+			w.minRTT, w.nextMin, w.minAt = w.nextMin, 0, now
+		}
 	}
 	if w.count == 0 {
 		w.start = now

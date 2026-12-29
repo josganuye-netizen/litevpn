@@ -1,6 +1,7 @@
 package dnstt
 
 import (
+	"github.com/xtaci/kcp-go/v5"
 	"bytes"
 	"encoding/base32"
 	"encoding/binary"
@@ -593,27 +594,29 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 	defer ticker.Stop()
 	var pTX, pRX, pData, pBytes, pRC2, pRCE, pTXErr, pSkip, pMiss uint64
 	pRDrop := MultiUDPRecvDrops.Load()
+	pSnmp := kcp.DefaultSnmp.Copy()
+	delta := func(cur, prev uint64) uint64 {
+		if cur >= prev { return cur - prev }
+		return cur
+	}
 	for {
 		select {
 		case <-done:
 			return
 		case <-ticker.C:
-			tx := c.statTX.Load()
-			rx := c.statRX.Load()
-			data := c.statRXData.Load()
-			rxB := c.statRXBytes.Load()
-			rc2 := c.statRC2.Load()
-			rce := c.statRCE.Load()
-			txe := c.statTXErr.Load()
-			skip := c.statRttSkip.Load()
-			miss := c.statRttMiss.Load()
-			rdrop := MultiUDPRecvDrops.Load()
+			tx, rx, data, rxB := c.statTX.Load(), c.statRX.Load(), c.statRXData.Load(), c.statRXBytes.Load()
+			rc2, rce, txe := c.statRC2.Load(), c.statRCE.Load(), c.statTXErr.Load()
+			skip, miss, rdrop := c.statRttSkip.Load(), c.statRttMiss.Load(), MultiUDPRecvDrops.Load()
+			sn := kcp.DefaultSnmp.Copy()
 			dTX, dRX, dData, dBytes := tx-pTX, rx-pRX, data-pData, rxB-pBytes
 			dRC2, dRCE, dTXErr := rc2-pRC2, rce-pRCE, txe-pTXErr
 			dSkip, dMiss, dRDrop := skip-pSkip, miss-pMiss, rdrop-pRDrop
+			dKIn, dKRep := delta(sn.InSegs, pSnmp.InSegs), delta(sn.RepeatSegs, pSnmp.RepeatSegs)
+			dKRet, dKFast := delta(sn.RetransSegs, pSnmp.RetransSegs), delta(sn.FastRetransSegs, pSnmp.FastRetransSegs)
+			dKBR, dKIB := delta(sn.BytesReceived, pSnmp.BytesReceived), delta(sn.InBytes, pSnmp.InBytes)
 			pTX, pRX, pData, pBytes = tx, rx, data, rxB
 			pRC2, pRCE, pTXErr = rc2, rce, txe
-			pSkip, pMiss, pRDrop = skip, miss, rdrop
+			pSkip, pMiss, pRDrop, pSnmp = skip, miss, rdrop, sn
 			if dTX == 0 && dRX == 0 && dRDrop == 0 && dTXErr == 0 && dRCE == 0 {
 				continue
 			}
@@ -622,19 +625,16 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			burst := c.pollCfg.BurstPoll
 			if c.pollCfg.DynamicPoll {
 				burst += adj / 512
-				if burst > 6 {
-					burst = 6
-				}
+				if burst > 6 { burst = 6 }
 			}
 			var boMs int64
-			if until := c.backoffUntil.Load(); until > 0 {
-				if rem := time.Until(time.Unix(0, until)); rem > 0 {
-					boMs = rem.Milliseconds()
-				}
+			if u := c.backoffUntil.Load(); u > 0 {
+				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms",
+			log.Printf("dnstt stat tx=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
 				dTX, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
-				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs)
+				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
+				dKIn, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
 		}
 	}
 }
