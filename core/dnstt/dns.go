@@ -203,13 +203,13 @@ func dnsResponsePayload(resp *dns.Message, domain dns.Name) []byte {
 
 	rx := diagRX.Add(1)
 	if rx <= 6 || (len(payload) > 0 && rx <= 15) || rx%500 == 0 {
-		log.Printf("dnstt rx #%d bytes=%d raw=%d type=%d", rx, len(payload), len(answer.Data), answer.Type)
+		if dnsttVerboseLog { log.Printf("dnstt rx #%d bytes=%d raw=%d type=%d", rx, len(payload), len(answer.Data), answer.Type) }
 		if rx <= 10 && len(answer.Data) > 0 {
 			n := len(answer.Data)
 			if n > 64 {
 				n = 64
 			}
-			log.Printf("dnstt rx #%d rawhex=%x", rx, answer.Data[:n])
+			if dnsttVerboseLog { log.Printf("dnstt rx #%d rawhex=%x", rx, answer.Data[:n]) }
 		}
 	}
 
@@ -510,7 +510,7 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 		if len(p) > 0 { c.statTXData.Add(1) }
 		tx := diagTX.Add(1)
 		if tx <= 5 || tx%500 == 0 {
-			log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType())
+			if dnsttVerboseLog { log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType()) }
 		}
 	} else {
 		c.statTXErr.Add(1)
