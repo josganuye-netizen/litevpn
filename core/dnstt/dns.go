@@ -77,6 +77,7 @@ type DNSPacketConn struct {
 	statRCE     atomic.Uint64
 	statRttSkip atomic.Uint64
 	statRttMiss atomic.Uint64
+	statTXData  atomic.Uint64
 	rttSlots    [8192]atomic.Uint64
 	statTX      atomic.Uint64
 	statRX      atomic.Uint64
@@ -506,6 +507,7 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 	_, err = transport.WriteTo(buf, addr)
 	if err == nil {
 		c.statTX.Add(1)
+		if len(p) > 0 { c.statTXData.Add(1) }
 		tx := diagTX.Add(1)
 		if tx <= 5 || tx%500 == 0 {
 			log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType())
@@ -592,7 +594,7 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	var pTX, pRX, pData, pBytes, pRC2, pRCE, pTXErr, pSkip, pMiss uint64
+	var pTX, pTXD, pRX, pData, pBytes, pRC2, pRCE, pTXErr, pSkip, pMiss uint64
 	pRDrop := MultiUDPRecvDrops.Load()
 	pSnmp := kcp.DefaultSnmp.Copy()
 	delta := func(cur, prev uint64) uint64 {
@@ -604,17 +606,20 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 		case <-done:
 			return
 		case <-ticker.C:
-			tx, rx, data, rxB := c.statTX.Load(), c.statRX.Load(), c.statRXData.Load(), c.statRXBytes.Load()
+			tx, txd := c.statTX.Load(), c.statTXData.Load()
+			rx, data, rxB := c.statRX.Load(), c.statRXData.Load(), c.statRXBytes.Load()
 			rc2, rce, txe := c.statRC2.Load(), c.statRCE.Load(), c.statTXErr.Load()
 			skip, miss, rdrop := c.statRttSkip.Load(), c.statRttMiss.Load(), MultiUDPRecvDrops.Load()
 			sn := kcp.DefaultSnmp.Copy()
-			dTX, dRX, dData, dBytes := tx-pTX, rx-pRX, data-pData, rxB-pBytes
+			dTX, dTXD := tx-pTX, txd-pTXD
+			dRX, dData, dBytes := rx-pRX, data-pData, rxB-pBytes
 			dRC2, dRCE, dTXErr := rc2-pRC2, rce-pRCE, txe-pTXErr
 			dSkip, dMiss, dRDrop := skip-pSkip, miss-pMiss, rdrop-pRDrop
-			dKIn, dKRep := delta(sn.InSegs, pSnmp.InSegs), delta(sn.RepeatSegs, pSnmp.RepeatSegs)
+			dKIn, dKOut := delta(sn.InSegs, pSnmp.InSegs), delta(sn.OutSegs, pSnmp.OutSegs)
+			dKRep := delta(sn.RepeatSegs, pSnmp.RepeatSegs)
 			dKRet, dKFast := delta(sn.RetransSegs, pSnmp.RetransSegs), delta(sn.FastRetransSegs, pSnmp.FastRetransSegs)
 			dKBR, dKIB := delta(sn.BytesReceived, pSnmp.BytesReceived), delta(sn.InBytes, pSnmp.InBytes)
-			pTX, pRX, pData, pBytes = tx, rx, data, rxB
+			pTX, pTXD, pRX, pData, pBytes = tx, txd, rx, data, rxB
 			pRC2, pRCE, pTXErr = rc2, rce, txe
 			pSkip, pMiss, pRDrop, pSnmp = skip, miss, rdrop, sn
 			if dTX == 0 && dRX == 0 && dRDrop == 0 && dTXErr == 0 && dRCE == 0 {
@@ -631,10 +636,10 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
-				dTX, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
+			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
+				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
 		}
 	}
 }

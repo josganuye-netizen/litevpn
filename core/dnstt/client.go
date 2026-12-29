@@ -245,7 +245,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 				resend = 2
 			}
 			conn.SetNoDelay(1, interval, resend, opt.KCPNC)
-			conn.SetACKNoDelay(false)
+			conn.SetACKNoDelay(true)
 			conn.SetWriteDelay(false)
 			log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd)
 		} else {
