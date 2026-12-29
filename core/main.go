@@ -70,7 +70,7 @@ type Preset struct {
 
 func pickPreset(name string) Preset {
 	switch strings.ToLower(name) {
-	case "eco":
+	case "eco": // Test A: burst=1, ACKNoDelay=false, 8 sockets, FastKCP=true
 		return Preset{
 			MemLimitBytes: 96 << 20,
 			GOGC:          75,
@@ -84,49 +84,49 @@ func pickPreset(name string) Preset {
 			PollLimit:     512,
 			InitPollDelay: 40 * time.Millisecond,
 			MaxPollDelay:  1500 * time.Millisecond,
-			BurstPoll:     3,
+			BurstPoll:     1,
 			FastKCP:       true,
 			KCPInterval:   10,
 			KCPResend:     2,
 			KCPNC:         1,
 			DynamicPoll:   true,
 		}
-	case "turbo":
+	case "turbo": // Test C: burst=1, ACKNoDelay=false, 1 socket, FastKCP=false (nodelay=0, resend=0)
 		return Preset{
 			MemLimitBytes: 96 << 20,
 			GOGC:          75,
 			MaxProcs:      4,
-			KCPWnd:        256,
+			KCPWnd:        64,
 			StreamBuf:     1 << 20,
 			MaxRecvBuf:    8 << 20,
 			UDPBufBytes:   2 << 20,
-			DNSSockets:    8,
+			DNSSockets:    1,
 			RecvQueue:     2048,
 			PollLimit:     512,
 			InitPollDelay: 40 * time.Millisecond,
 			MaxPollDelay:  1500 * time.Millisecond,
-			BurstPoll:     3,
-			FastKCP:       true,
+			BurstPoll:     1,
+			FastKCP:       false,
 			KCPInterval:   10,
 			KCPResend:     2,
 			KCPNC:         1,
 			DynamicPoll:   true,
 		}
-	default:
+	default: // balanced = Test B: burst=1, ACKNoDelay=false, 1 socket, FastKCP=true
 		return Preset{
 			MemLimitBytes: 96 << 20,
 			GOGC:          75,
 			MaxProcs:      4,
-			KCPWnd:        128,
+			KCPWnd:        64,
 			StreamBuf:     1 << 20,
 			MaxRecvBuf:    8 << 20,
 			UDPBufBytes:   2 << 20,
-			DNSSockets:    8,
+			DNSSockets:    1,
 			RecvQueue:     2048,
 			PollLimit:     512,
 			InitPollDelay: 40 * time.Millisecond,
 			MaxPollDelay:  1500 * time.Millisecond,
-			BurstPoll:     3,
+			BurstPoll:     1,
 			FastKCP:       true,
 			KCPInterval:   10,
 			KCPResend:     2,
