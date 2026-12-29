@@ -171,7 +171,7 @@ func (w *XqUploadWindow) RecordRTT(rtt time.Duration) time.Duration {
 }
 
 func (w *XqUploadWindow) Reply(now time.Time, rtt time.Duration) int {
-	if !w.active || rtt <= 0 {
+	if !w.active || rtt < 5*time.Millisecond {
 		return 0
 	}
 	w.mu.Lock()
