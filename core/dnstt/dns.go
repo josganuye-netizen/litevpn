@@ -130,7 +130,7 @@ func NewDNSPacketConnCfg(transport net.PacketConn, addr net.Addr, domain dns.Nam
 		pollChan:        make(chan struct{}, cfg.PollLimit),
 		QueuePacketConn: turbotunnel.NewQueuePacketConn(clientID, 0),
 	}
-	log.Printf("dnstt poll cfg limit=%d init=%v max=%v burst=%d dyn=%v", cfg.PollLimit, cfg.InitPollDelay, cfg.MaxPollDelay, cfg.BurstPoll, cfg.DynamicPoll)
+	if dnsttVerboseLog { log.Printf("dnstt poll cfg limit=%d init=%v max=%v burst=%d dyn=%v", cfg.PollLimit, cfg.InitPollDelay, cfg.MaxPollDelay, cfg.BurstPoll, cfg.DynamicPoll) }
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
@@ -161,7 +161,7 @@ var (
 func diagLogDrop(reason string) {
 	n := diagDrop.Add(1)
 	if n <= 12 || n%50 == 0 {
-		log.Printf("dnstt drop #%d: %s", n, reason)
+		if dnsttVerboseLog { log.Printf("dnstt drop #%d: %s", n, reason) }
 	}
 }
 
@@ -320,7 +320,7 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 				}
 				c.backoffUntil.Store(time.Now().Add(delay).UnixNano())
 				if streak == 1 || streak%5 == 0 {
-					log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay)
+					if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay) }
 				}
 			} else if rcode == dns.RcodeNoError {
 				if c.rcodeErrStreak.Swap(0) > 0 {
@@ -636,10 +636,10 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
+			if dnsttVerboseLog { log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
 				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0) }
 		}
 	}
 }

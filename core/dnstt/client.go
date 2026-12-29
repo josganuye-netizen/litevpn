@@ -64,7 +64,7 @@ func handle(local net.Conn, sess *smux.Session, conv uint32, onOpen func(error))
 		return fmt.Errorf("session %08x opening stream: %v", conv, err)
 	}
 	defer func() {
-		log.Printf("end stream %08x:%d", conv, stream.ID())
+		if dnsttVerboseLog { log.Printf("end stream %08x:%d", conv, stream.ID()) }
 		_ = stream.Close()
 	}()
 	log.Printf("begin stream %08x:%d", conv, stream.ID())
@@ -127,13 +127,13 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	if err != nil {
 		return fmt.Errorf("qtype invalid: %w", err)
 	}
-	log.Printf("using qtype %s (%d)", qtypeLabel, qtypeCode)
+	if dnsttVerboseLog { log.Printf("using qtype %s (%d)", qtypeLabel, qtypeCode) }
 
 	mtu := dnsNameCapacity(domain) - 8 - 1 - numPadding - 1
 	if mtu < 80 {
 		return fmt.Errorf("domain %s leaves only %d bytes for payload", domain, mtu)
 	}
-	log.Printf("effective MTU %d", mtu)
+	if dnsttVerboseLog { log.Printf("effective MTU %d", mtu) }
 
 	remoteAddr, err := net.ResolveUDPAddr("udp", opt.Resolver)
 	if err != nil {
@@ -153,7 +153,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		udpBuf = 512 << 10
 	}
 	if mconn, merr := NewMultiUDPConnBuf(nSockets, udpBuf, recvQueue); merr == nil {
-		log.Printf("using MultiUDPConn (%d sockets, buf=%d KiB, q=%d)", nSockets, udpBuf>>10, recvQueue)
+		if dnsttVerboseLog { log.Printf("using MultiUDPConn (%d sockets, buf=%d KiB, q=%d)", nSockets, udpBuf>>10, recvQueue) }
 		udpConn = multiUDPPacketConn{mconn}
 	} else {
 		log.Printf("MultiUDPConn gagal (%v), fallback 1 socket", merr)
@@ -229,7 +229,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening KCP conn: %w", err)
 		}
-		log.Printf("begin session %08x", conn.GetConv())
+		if dnsttVerboseLog { log.Printf("begin session %08x", conn.GetConv()) }
 		conn.SetStreamMode(true)
 		wnd := opt.KCPWnd
 		if wnd <= 0 {
@@ -247,7 +247,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 			conn.SetNoDelay(1, interval, resend, opt.KCPNC)
 			conn.SetACKNoDelay(true)
 			conn.SetWriteDelay(false)
-			log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd)
+			if dnsttVerboseLog { log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd) }
 		} else {
 			conn.SetNoDelay(0, 0, 0, 1)
 		}
@@ -265,7 +265,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 			}
 			return nil, nil, fmt.Errorf("noise handshake: %w", err)
 		}
-		log.Printf("noise handshake ok session=%08x", conn.GetConv())
+		if dnsttVerboseLog { log.Printf("noise handshake ok session=%08x", conn.GetConv()) }
 
 		smuxConfig := smux.DefaultConfig()
 		smuxConfig.Version = 2
@@ -287,7 +287,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 			_ = conn.Close()
 			return nil, nil, fmt.Errorf("opening smux session: %w", err)
 		}
-		log.Printf("smux ready session=%08x", conn.GetConv())
+		if dnsttVerboseLog { log.Printf("smux ready session=%08x", conn.GetConv()) }
 		return conn, &activeSession{
 			sess:    sess,
 			conv:    conn.GetConv(),
@@ -383,3 +383,5 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		}
 	}
 }
+
+const dnsttVerboseLog = false
