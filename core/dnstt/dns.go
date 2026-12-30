@@ -68,6 +68,7 @@ type PollConfig struct {
 }
 
 type DNSPacketConn struct {
+	resolvers atomic.Pointer[resolverPool]
 	clientID turbotunnel.ClientID
 	domain   dns.Name
 	pollCfg  PollConfig
@@ -307,23 +308,33 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 				}
 			}
 			rcode := resp.Flags & 0x000f
+			rp := c.resolvers.Load()
 			if rcode == 2 {
 				c.statRC2.Add(1)
-				streak := c.rcodeErrStreak.Add(1)
-				shift := streak - 1
-				if shift > 4 {
-					shift = 4
-				}
-				delay := time.Duration(150<<shift) * time.Millisecond
-				if delay > 2500*time.Millisecond {
-					delay = 2500 * time.Millisecond
-				}
-				c.backoffUntil.Store(time.Now().Add(delay).UnixNano())
-				if streak == 1 || streak%5 == 0 {
-					if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay) }
+				if rp != nil {
+					streak, delay := rp.onRcode2(addr)
+					if streak == 1 || streak%5 == 0 {
+						if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 resolver=%v streak=%d delay=%v", normalizeUDPAddr(addr), streak, delay) }
+					}
+				} else {
+					streak := c.rcodeErrStreak.Add(1)
+					shift := streak - 1
+					if shift > 4 {
+						shift = 4
+					}
+					delay := time.Duration(150<<shift) * time.Millisecond
+					if delay > 2500*time.Millisecond {
+						delay = 2500 * time.Millisecond
+					}
+					c.backoffUntil.Store(time.Now().Add(delay).UnixNano())
+					if streak == 1 || streak%5 == 0 {
+						if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay) }
+					}
 				}
 			} else if rcode == dns.RcodeNoError {
-				if c.rcodeErrStreak.Swap(0) > 0 {
+				if rp != nil {
+					rp.onSuccess(addr)
+				} else if c.rcodeErrStreak.Swap(0) > 0 {
 					c.backoffUntil.Store(0)
 				}
 			} else {
@@ -341,7 +352,11 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 				break
 			}
 			any = true
-			c.QueuePacketConn.QueueIncoming(p, addr)
+			outAddr := addr
+			if rp := c.resolvers.Load(); rp != nil {
+				outAddr = rp.primary
+			}
+			c.QueuePacketConn.QueueIncoming(p, outAddr)
 		}
 
 		if any {
@@ -350,8 +365,8 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 			burst := c.pollCfg.BurstPoll
 			if c.pollCfg.DynamicPoll {
 				burst += int(c.dynAdj.Load() / 512)
-				if burst > 6 {
-					burst = 6
+				if burst > 8 {
+					burst = 8
 				}
 			}
 			for i := 0; i < burst; i++ {
@@ -418,12 +433,12 @@ func chunks(p []byte, n int) [][]byte {
 //     ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq.t.example.com
 var base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) error {
+func (c *DNSPacketConn) buildQuery(p []byte) ([]byte, uint16, error) {
 	if len(p) >= 224 {
-		return fmt.Errorf("too long")
+		return nil, 0, fmt.Errorf("too long")
 	}
 	if len(c.clientID) > 8 {
-		return fmt.Errorf("clientID too long")
+		return nil, 0, fmt.Errorf("clientID too long")
 	}
 	var decArr [8 + 1 + 31 + 1 + 224]byte
 	pos := copy(decArr[:], c.clientID[:])
@@ -469,7 +484,7 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 	labels = append(labels, c.domain...)
 	name, err := dns.NewName(labels)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 
 	id := uint16(c.nextID.Add(1))
@@ -496,27 +511,79 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 	}
 	buf, err := query.WireFormat()
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 
+	return buf, id, nil
+}
+
+func (c *DNSPacketConn) recordRTT(id uint16) {
 	if c.pollCfg.DynamicPoll {
 		slot := int(id & 8191)
 		us := uint64(time.Since(c.startTime)/time.Microsecond) + 1
 		c.rttSlots[slot].Store((uint64(id) << 48) | (us & 0x0000ffffffffffff))
 	}
-	_, err = transport.WriteTo(buf, addr)
-	if err == nil {
+}
+
+func (c *DNSPacketConn) writePackets(transport net.PacketConn, bufs [][]byte, addrs []*net.UDPAddr, isData []bool, fallbackAddr net.Addr) error {
+	if len(bufs) == 0 {
+		return nil
+	}
+	if len(bufs) > 1 {
+		if bw, ok := transport.(batchWriter); ok {
+			n, err := bw.WriteBatch(bufs, addrs)
+			for i := 0; i < n; i++ {
+				c.statTX.Add(1)
+				if isData[i] {
+					c.statTXData.Add(1)
+				}
+				tx := diagTX.Add(1)
+				if tx <= 5 || tx%500 == 0 {
+					if dnsttVerboseLog { log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addrs[i], len(bufs[i]), GetQType()) }
+				}
+			}
+			if err != nil {
+				c.statTXErr.Add(1)
+				diagLogDrop(fmt.Sprintf("tx-err: %v", err))
+				return err
+			}
+			return nil
+		}
+	}
+	for i := range bufs {
+		var dst net.Addr = fallbackAddr
+		if addrs[i] != nil {
+			dst = addrs[i]
+		}
+		_, err := transport.WriteTo(bufs[i], dst)
+		if err != nil {
+			c.statTXErr.Add(1)
+			diagLogDrop(fmt.Sprintf("tx-err: %v", err))
+			return err
+		}
 		c.statTX.Add(1)
-		if len(p) > 0 { c.statTXData.Add(1) }
+		if isData[i] {
+			c.statTXData.Add(1)
+		}
 		tx := diagTX.Add(1)
 		if tx <= 5 || tx%500 == 0 {
-			if dnsttVerboseLog { log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addr, len(buf), GetQType()) }
+			if dnsttVerboseLog { log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, dst, len(bufs[i]), GetQType()) }
 		}
-	} else {
-		c.statTXErr.Add(1)
-		diagLogDrop(fmt.Sprintf("tx-err: %v", err))
 	}
-	return err
+	return nil
+}
+
+func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) error {
+	buf, id, err := c.buildQuery(p)
+	if err != nil {
+		return err
+	}
+	c.recordRTT(id)
+	var ua *net.UDPAddr
+	if u, ok := addr.(*net.UDPAddr); ok {
+		ua = u
+	}
+	return c.writePackets(transport, [][]byte{buf}, []*net.UDPAddr{ua}, []bool{len(p) > 0}, addr)
 }
 
 // sendLoop takes packets that have been written using c.WriteTo, and sends them
@@ -525,12 +592,14 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error {
 	pollDelay := c.pollCfg.InitPollDelay
 	pollTimer := time.NewTimer(pollDelay)
+	batchPkts := make([][]byte, 0, maxTxBatch)
+	batchBufs := make([][]byte, 0, maxTxBatch)
+	batchAddrs := make([]*net.UDPAddr, 0, maxTxBatch)
+	batchData := make([]bool, 0, maxTxBatch)
 	for {
 		var p []byte
 		outgoing := c.QueuePacketConn.OutgoingQueue(addr)
 		pollTimerExpired := false
-		// Prioritize sending an actual data packet from outgoing. Only
-		// consider a poll when outgoing is empty.
 		select {
 		case p = <-outgoing:
 		default:
@@ -542,26 +611,42 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 			}
 		}
 
+		batchPkts = append(batchPkts[:0], p)
 		if len(p) > 0 {
-			// A data-carrying packet displaces one pending poll
-			// opportunity, if any.
 			select {
 			case <-c.pollChan:
 			default:
 			}
+			for len(batchPkts) < maxTxBatch {
+				select {
+				case next := <-outgoing:
+					batchPkts = append(batchPkts, next)
+					select {
+					case <-c.pollChan:
+					default:
+					}
+				default:
+					goto drained
+				}
+			}
+		} else if !pollTimerExpired {
+			for len(batchPkts) < maxTxBatch {
+				select {
+				case <-c.pollChan:
+					batchPkts = append(batchPkts, nil)
+				default:
+					goto drained
+				}
+			}
 		}
+	drained:
 
 		if pollTimerExpired {
-			// We're polling because it's been a while since we last
-			// polled. Increase the poll delay.
 			pollDelay = time.Duration(float64(pollDelay) * pollDelayMultiplier)
 			if pollDelay > c.pollCfg.MaxPollDelay {
 				pollDelay = c.pollCfg.MaxPollDelay
 			}
 		} else {
-			// We're sending an actual data packet, or we're polling
-			// in response to a received packet. Reset the poll
-			// delay to initial.
 			if !pollTimer.Stop() {
 				select {
 				case <-pollTimer.C:
@@ -572,15 +657,45 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 		}
 		pollTimer.Reset(pollDelay)
 
-		// Unlike in the server, in the client we assume that because
-		// the data capacity of queries is so limited, it's not worth
-		// trying to send more than one packet per query.
-		if until := c.backoffUntil.Load(); until > 0 {
-			if rem := time.Until(time.Unix(0, until)); rem > 0 {
-				time.Sleep(rem)
+		rp := c.resolvers.Load()
+		if rp == nil {
+			if until := c.backoffUntil.Load(); until > 0 {
+				if rem := time.Until(time.Unix(0, until)); rem > 0 {
+					time.Sleep(rem)
+				}
 			}
 		}
-		err := c.send(transport, p, addr)
+
+		batchBufs = batchBufs[:0]
+		batchAddrs = batchAddrs[:0]
+		batchData = batchData[:0]
+		var maxWait time.Duration
+		nowNano := time.Now().UnixNano()
+		for _, pkt := range batchPkts {
+			buf, id, err := c.buildQuery(pkt)
+			if err != nil {
+				log.Printf("send: %v", err)
+				continue
+			}
+			var dst *net.UDPAddr
+			if rp != nil {
+				sr, w := rp.pick(nowNano)
+				dst = sr.addr
+				if w > maxWait {
+					maxWait = w
+				}
+			} else if u, ok := addr.(*net.UDPAddr); ok {
+				dst = u
+			}
+			batchBufs = append(batchBufs, buf)
+			batchAddrs = append(batchAddrs, dst)
+			batchData = append(batchData, len(pkt) > 0)
+			c.recordRTT(id)
+		}
+		if maxWait > 0 {
+			time.Sleep(maxWait)
+		}
+		err := c.writePackets(transport, batchBufs, batchAddrs, batchData, addr)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return err

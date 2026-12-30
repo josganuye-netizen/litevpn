@@ -135,10 +135,11 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	}
 	if dnsttVerboseLog { log.Printf("effective MTU %d", mtu) }
 
-	remoteAddr, err := net.ResolveUDPAddr("udp", opt.Resolver)
+	resolvers, err := parseResolvers(opt.Resolver)
 	if err != nil {
 		return fmt.Errorf("resolve UDP %q: %w", opt.Resolver, err)
 	}
+	remoteAddr := resolvers[0]
 	var udpConn net.PacketConn
 	nSockets := opt.Sockets
 	if nSockets <= 0 {
@@ -174,6 +175,8 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 		BurstPoll:     opt.BurstPoll,
 		DynamicPoll:   opt.DynamicPoll,
 	})
+	pconn.setResolvers(resolvers)
+	defer pconn.releaseResolvers()
 	defer pconn.Close()
 
 	stopLn := context.AfterFunc(ctx, func() {
