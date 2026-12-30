@@ -509,7 +509,7 @@ func newResolverPool(addrs []*net.UDPAddr) *resolverPool {
 		byKey[sr.key] = sr
 		keys = append(keys, sr.key)
 	}
-	log.Printf("[CORE] Resolver pool aktif (stage2, %d DNS): %s", len(items), strings.Join(keys, ", "))
+	log.Printf("Resolver pool aktif (stage2, %d DNS): %s", len(items), strings.Join(keys, ", "))
 	return &resolverPool{
 		primary: addrs[0],
 		items:   items,
@@ -570,6 +570,17 @@ func (p *resolverPool) onRcode2(addr net.Addr) (int64, time.Duration) {
 		return 1, 150 * time.Millisecond
 	}
 	return sr.onRcode2(time.Now().UnixNano())
+}
+
+func (p *resolverPool) maxBackoffMs() int64 {
+	now := time.Now().UnixNano()
+	var maxRem int64
+	for _, sr := range p.items {
+		if rem := sr.backoffUntil.Load() - now; rem > maxRem {
+			maxRem = rem
+		}
+	}
+	return maxRem / int64(time.Millisecond)
 }
 
 func (p *resolverPool) onSuccess(addr net.Addr) {

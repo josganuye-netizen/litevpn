@@ -707,7 +707,7 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 }
 
 func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
 	var pTX, pTXD, pRX, pData, pBytes, pRC2, pRCE, pTXErr, pSkip, pMiss uint64
 	pRDrop := MultiUDPRecvDrops.Load()
@@ -745,16 +745,18 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			burst := c.pollCfg.BurstPoll
 			if c.pollCfg.DynamicPoll {
 				burst += adj / 512
-				if burst > 6 { burst = 6 }
+				if burst > 8 { burst = 8 }
 			}
 			var boMs int64
-			if u := c.backoffUntil.Load(); u > 0 {
+			if rp := c.resolvers.Load(); rp != nil {
+				boMs = rp.maxBackoffMs()
+			} else if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			if dnsttVerboseLog { log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
+			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
 				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0) }
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
 		}
 	}
 }
