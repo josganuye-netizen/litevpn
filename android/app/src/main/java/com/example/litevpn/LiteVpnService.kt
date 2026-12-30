@@ -645,17 +645,12 @@ class LiteVpnService : VpnService() {
             }
 
             if (!runPeriodic) return@Thread
-            val myUid = android.os.Process.myUid()
-            var prevUidRx = android.net.TrafficStats.getUidRxBytes(myUid)
             while (sleepCancelable(autoPingIntervalMs, seq, myGen)) {
                 if (!pingInFlight.compareAndSet(false, true)) continue
                 try {
                     val res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
                     if (!canContinue(seq) || pingGen.get() != myGen) return@Thread
                     val now = System.currentTimeMillis()
-                    val curUidRx = android.net.TrafficStats.getUidRxBytes(myUid)
-                    val rxDelta = if (prevUidRx >= 0L && curUidRx >= prevUidRx) curUidRx - prevUidRx else 0L
-                    if (curUidRx >= 0L) prevUidRx = curUidRx
                     if (res.ok) {
                         failStreak = 0
                         updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
@@ -663,11 +658,6 @@ class LiteVpnService : VpnService() {
                             LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
                             lastLogAt = now
                         }
-                    } else if (rxDelta >= 65_536L && !res.detail.contains("refused", ignoreCase = true)) {
-                        failStreak = 0
-                        updateRunningStatus(seq, "Aktif • sibuk (+${rxDelta / 1024L} KB) | $label")
-                        LogStore.append(this, "PING", "Sibuk (RX +${rxDelta / 1024L} KB), tunda restart (${res.detail})")
-                        lastLogAt = now
                     } else {
                         failStreak += 1
                         updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
