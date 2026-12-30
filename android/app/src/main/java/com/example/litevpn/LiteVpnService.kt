@@ -590,6 +590,26 @@ class LiteVpnService : VpnService() {
         }
     }
 
+    private fun readRamSummary(): String {
+        return try {
+            val rssLine = java.io.File("/proc/self/status").useLines { lines ->
+                lines.firstOrNull { it.startsWith("VmRSS:") }
+            }
+            val rssKb = rssLine
+                ?.substringAfter(":")
+                ?.trim()
+                ?.split(Regex("\\s+"))
+                ?.firstOrNull()
+                ?.toLongOrNull()
+            val rssMb = if (rssKb != null) "${rssKb / 1024}MB" else "?"
+            val rt = Runtime.getRuntime()
+            val heapMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
+            "VmRSS=$rssMb heap=${heapMb}MB"
+        } catch (t: Throwable) {
+            "error:${t.javaClass.simpleName}"
+        }
+    }
+
     private fun triggerAutoRestart(seq: Long) {
         val p = activeProfile ?: return
         worker.execute {
