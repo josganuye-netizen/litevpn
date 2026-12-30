@@ -1928,6 +1928,13 @@ class MainActivity : Activity() {
                     .setNegativeButton("Tutup", null)
                     .show()
             }
+            addItem(
+                "Response Checker",
+                "Cek HTTP/Bug/SNI/WS & DNS Resolver (DNSTT)",
+                accentHex = "#10B981"
+            ) {
+                ResponseChecker.show(ctx)
+            }
             addSection("LAINNYA")
         addItem(
             "Info Versi & Fitur",
