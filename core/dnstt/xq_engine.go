@@ -329,17 +329,16 @@ var udpBufPool = sync.Pool{
 
 func (m *MultiUDPConn) readLoop(c *net.UDPConn) {
 	defer m.wg.Done()
-	buf := make([]byte, 4096)
 	for {
-		n, addr, err := c.ReadFromUDP(buf)
+		bp := udpBufPool.Get().(*[4096]byte)
+		n, addr, err := c.ReadFromUDP(bp[:])
 		if err != nil {
+			udpBufPool.Put(bp)
 			if m.closed.Load() {
 				return
 			}
 			continue
 		}
-		bp := udpBufPool.Get().(*[4096]byte)
-		copy(bp[:n], buf[:n])
 		select {
 		case m.recvCh <- udpPacket{data: bp[:n], addr: addr}:
 		default:
