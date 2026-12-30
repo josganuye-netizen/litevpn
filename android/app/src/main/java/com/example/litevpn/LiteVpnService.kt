@@ -553,7 +553,42 @@ class LiteVpnService : VpnService() {
     }
 
     @Volatile private var lastAutoRestartAt: Long = 0L
+    @Volatile private var lastAutoAirplaneAt = 0L
     @Volatile private var sessionStartedAt: Long = 0L
+
+    private fun requestAutoAirplaneToggle(): String {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val statusRef = java.util.concurrent.atomic.AtomicReference("no_reply")
+        val intent = android.content.Intent(this, AirplaneTriggerReceiver::class.java).apply {
+            action = AirplaneTriggerReceiver.ACTION_AUTO_AIRPLANE
+        }
+        val resultReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context?, i: android.content.Intent?) {
+                val st = when {
+                    resultCode == android.app.Activity.RESULT_OK -> "triggered"
+                    !resultData.isNullOrBlank() -> resultData
+                    else -> "canceled"
+                }
+                statusRef.set(st)
+                latch.countDown()
+            }
+        }
+        return try {
+            sendOrderedBroadcast(
+                intent,
+                null,
+                resultReceiver,
+                null,
+                android.app.Activity.RESULT_CANCELED,
+                "no_reply",
+                null
+            )
+            latch.await(2L, java.util.concurrent.TimeUnit.SECONDS)
+            statusRef.get()
+        } catch (t: Throwable) {
+            "error:${t.javaClass.simpleName}"
+        }
+    }
 
     private fun triggerAutoRestart(seq: Long) {
         val p = activeProfile ?: return
@@ -620,6 +655,7 @@ class LiteVpnService : VpnService() {
             var lastOk: Boolean? = null
             var lastLogAt = 0L
             var failStreak = 0
+            var timeoutStreak = 0
             try {
                 if (!canContinue(seq)) return@Thread
                 var res = probeSocks5HttpPing(pingHost, "/generate_204", timeoutMs)
@@ -638,6 +674,7 @@ class LiteVpnService : VpnService() {
                     updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
                 }
                 failStreak = if (!manual && !res.ok) 1 else 0
+                timeoutStreak = if (!manual && !res.ok && res.detail.contains("timeout", ignoreCase = true)) 1 else 0
                 lastOk = res.ok
                 lastLogAt = System.currentTimeMillis()
             } finally {
@@ -653,6 +690,7 @@ class LiteVpnService : VpnService() {
                     val now = System.currentTimeMillis()
                     if (res.ok) {
                         failStreak = 0
+                        timeoutStreak = 0
                         updateRunningStatus(seq, "Aktif • ${res.ms} ms | $label")
                         run {
                             LogStore.append(this, "PING", "OK ${res.ms} ms (${res.detail})")
@@ -664,6 +702,24 @@ class LiteVpnService : VpnService() {
                         run {
                             LogStore.append(this, "PING", "GAGAL ${failStreak}/3 (${res.detail})")
                             lastLogAt = now
+                        }
+                        val isTimeout = res.detail.contains("timeout", ignoreCase = true)
+                        timeoutStreak = if (isTimeout) timeoutStreak + 1 else 0
+                        if (timeoutStreak >= 3 && now - lastAutoAirplaneAt >= 60_000L) {
+                            val airStatus = requestAutoAirplaneToggle()
+                            if (!canContinue(seq) || pingGen.get() != myGen) return@Thread
+                            if (airStatus == "triggered") {
+                                lastAutoAirplaneAt = now
+                                lastAutoRestartAt = now
+                                failStreak = 0
+                                timeoutStreak = 0
+                                updateRunningStatus(seq, "Mode pesawat otomatis... | $label")
+                                LogStore.append(this, "AIRPLANE", "Ping timeout 3x beruntun -> Mode Pesawat Otomatis dipicu")
+                                lastLogAt = now
+                                continue
+                            } else if (airStatus != "disabled") {
+                                LogStore.append(this, "AIRPLANE", "Mode Pesawat dilewati ($airStatus), lanjut auto-restart core...")
+                            }
                         }
                         if (failStreak >= 3 && now - lastAutoRestartAt >= 30_000L) {
                             lastAutoRestartAt = now
