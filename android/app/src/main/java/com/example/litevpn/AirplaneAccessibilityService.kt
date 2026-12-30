@@ -17,12 +17,13 @@ class AirplaneAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Idle total kalau tidak sedang diminta toggle
-        if (!isToggling) return
+        if (!isToggling || waitingToTurnOff) return
         val root = rootInActiveWindow ?: return
         if (tryClickAirplaneTile(root)) {
             if (!waitingToTurnOff) {
                 waitingToTurnOff = true
                 handler.postDelayed({
+                    if (!isToggling) return@postDelayed
                     val r2 = rootInActiveWindow
                     if (r2 != null) tryClickAirplaneTile(r2)
                     handler.postDelayed({

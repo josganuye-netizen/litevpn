@@ -594,7 +594,7 @@ class LiteVpnService : VpnService() {
         val p = activeProfile ?: return
         worker.execute {
             if (!canContinue(seq)) return@execute
-            LogStore.append(this@LiteVpnService, "NET", "Auto-restart core dimulai...")
+            LogStore.append(this@LiteVpnService, "NET", "Auto-restart core dimulai... | ${readRamSummary()}")
             killCore()
             val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank()) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -673,7 +673,9 @@ class LiteVpnService : VpnService() {
                     LogStore.append(this, "PING", "GAGAL (${res.detail})")
                     updateRunningStatus(seq, "Gagal konek (${res.detail}) | $label")
                 }
+                if (manual) LogStore.append(this, "MEM", readRamSummary())
                 failStreak = if (!manual && !res.ok) 1 else 0
+                timeoutStreak = if (!manual && !res.ok && res.detail.contains("timeout", ignoreCase = true)) 1 else 0
                 timeoutStreak = if (!manual && !res.ok && res.detail.contains("timeout", ignoreCase = true)) 1 else 0
                 lastOk = res.ok
                 lastLogAt = System.currentTimeMillis()
