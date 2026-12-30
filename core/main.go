@@ -88,7 +88,7 @@ func pickPreset(name string) Preset {
 			FastKCP:       true,
 			KCPInterval:   50,
 			KCPResend:     3,
-			KCPNC:         0,
+			KCPNC:         1,
 			DynamicPoll:   false,
 		}
 	case "turbo":
@@ -109,7 +109,7 @@ func pickPreset(name string) Preset {
 			FastKCP:       true,
 			KCPInterval:   25,
 			KCPResend:     2,
-			KCPNC:         0,
+			KCPNC:         1,
 			DynamicPoll:   false,
 		}
 	default: // balanced (harian)
@@ -130,7 +130,7 @@ func pickPreset(name string) Preset {
 			FastKCP:       true,
 			KCPInterval:   40,
 			KCPResend:     3,
-			KCPNC:         0,
+			KCPNC:         1,
 			DynamicPoll:   false,
 		}
 	}
