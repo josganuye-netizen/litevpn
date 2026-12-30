@@ -321,13 +321,13 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 				} else {
 					streak := c.rcodeErrStreak.Add(1)
 					shift := streak - 1
-					if shift > 4 {
-						shift = 4
-					}
-					delay := time.Duration(150<<shift) * time.Millisecond
-					if delay > 2500*time.Millisecond {
-						delay = 2500 * time.Millisecond
-					}
+					if shift > 3 {
+					shift = 3
+				}
+				delay := time.Duration(50<<shift) * time.Millisecond
+				if delay > 400*time.Millisecond {
+					delay = 400 * time.Millisecond
+				}
 					c.backoffUntil.Store(time.Now().Add(delay).UnixNano())
 					if streak == 1 || streak%5 == 0 {
 						if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 streak=%d delay=%v", streak, delay) }
@@ -676,10 +676,19 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 
 		rp := c.resolvers.Load()
 		if rp == nil {
-			if until := c.backoffUntil.Load(); until > 0 {
-				if rem := time.Until(time.Unix(0, until)); rem > 0 {
-					time.Sleep(rem)
+			for i := 0; i < 16; i++ {
+				until := c.backoffUntil.Load()
+				if until <= 0 {
+					break
 				}
+				rem := time.Until(time.Unix(0, until))
+				if rem <= 0 {
+					break
+				}
+				if rem > 25*time.Millisecond {
+					rem = 25 * time.Millisecond
+				}
+				time.Sleep(rem)
 			}
 		}
 
