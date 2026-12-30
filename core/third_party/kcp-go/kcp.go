@@ -32,7 +32,7 @@ import (
 const (
 	// Retransmission Timeout (RTO) bounds, in milliseconds
 	IKCP_RTO_NDL = 30    // no-delay mode: minimum RTO (ms)
-	IKCP_RTO_MIN = 100   // normal mode: minimum RTO (ms)
+	IKCP_RTO_MIN = 180   // normal mode: minimum RTO (ms)
 	IKCP_RTO_DEF = 200   // default RTO (ms)
 	IKCP_RTO_MAX = 60000 // maximum RTO (ms), 60 seconds
 
@@ -940,7 +940,7 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 				segment.resendts = current + segment.rto
 				change++
 				fastRetransSegs++
-			} else if kcp.fastresend > 0 && segment.fastack > 0 && segment.fastack != 0xFFFFFFFF && newSegsCount == 0 { // early retransmit
+			} else if false && kcp.fastresend > 0 && segment.fastack > 0 && segment.fastack != 0xFFFFFFFF && newSegsCount == 0 { // early retransmit disabled
 				needsend = true
 				segment.fastack = 0xFFFFFFFF
 				segment.rto = kcp.rx_rto
@@ -953,6 +953,9 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 					segment.rto += kcp.rx_rto
 				} else {
 					segment.rto += kcp.rx_rto / 2
+				}
+				if segment.rto > 1000 {
+					segment.rto = 1000
 				}
 				segment.fastack = 0
 				segment.resendts = current + segment.rto
