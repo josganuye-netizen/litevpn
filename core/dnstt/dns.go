@@ -95,6 +95,7 @@ type DNSPacketConn struct {
 	// QueuePacketConn is the direct receiver of ReadFrom and WriteTo calls.
 	// recvLoop and sendLoop take the messages out of the receive and send
 	// queues and actually put them on the network.
+	outCh chan []byte
 	*turbotunnel.QueuePacketConn
 }
 
@@ -129,6 +130,7 @@ func NewDNSPacketConnCfg(transport net.PacketConn, addr net.Addr, domain dns.Nam
 		pollCfg:         cfg,
 		upWin:           NewXqUploadWindow(cfg.DynamicPoll),
 		pollChan:        make(chan struct{}, cfg.PollLimit),
+		outCh:           make(chan []byte, 2048),
 		QueuePacketConn: turbotunnel.NewQueuePacketConn(clientID, 0),
 	}
 	if dnsttVerboseLog { log.Printf("dnstt poll cfg limit=%d init=%v max=%v burst=%d dyn=%v", cfg.PollLimit, cfg.InitPollDelay, cfg.MaxPollDelay, cfg.BurstPoll, cfg.DynamicPoll) }
@@ -589,6 +591,21 @@ func (c *DNSPacketConn) send(transport net.PacketConn, p []byte, addr net.Addr) 
 // sendLoop takes packets that have been written using c.WriteTo, and sends them
 // on the network using send. It also does polling with empty packets when
 // requested by pollChan or after a timeout.
+func (c *DNSPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	cpBuf := make([]byte, len(p))
+	copy(cpBuf, p)
+	select {
+	case c.outCh <- cpBuf:
+		return len(p), nil
+	default:
+		return len(p), nil
+	}
+}
+
+func (c *DNSPacketConn) OutgoingQueue(addr net.Addr) <-chan []byte {
+	return c.outCh
+}
+
 func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error {
 	pollDelay := c.pollCfg.InitPollDelay
 	pollTimer := time.NewTimer(pollDelay)
@@ -598,7 +615,7 @@ func (c *DNSPacketConn) sendLoop(transport net.PacketConn, addr net.Addr) error 
 	batchData := make([]bool, 0, maxTxBatch)
 	for {
 		var p []byte
-		outgoing := c.QueuePacketConn.OutgoingQueue(addr)
+		outgoing := c.outCh
 		pollTimerExpired := false
 		select {
 		case p = <-outgoing:
