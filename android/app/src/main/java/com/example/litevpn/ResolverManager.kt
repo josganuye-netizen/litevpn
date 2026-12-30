@@ -81,8 +81,24 @@ object ResolverManager {
     }
 
     private fun normalizeManualAddr(raw: String): String {
-        val t = raw.trim()
+        var t = raw.trim()
         if (t.isEmpty()) return ":53"
+        if (t.startsWith("[") && t.contains("]")) {
+            val inner = t.substringAfter("[").substringBefore("]")
+            if (inner.any { it == ',' || it == ';' || it.isWhitespace() }) {
+                t = inner.trim()
+            }
+        }
+        val parts = t.split(',', ';', ' ', '\t', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { normalizeSingleAddr(it) }
+            .distinct()
+        return if (parts.isEmpty()) ":53" else parts.joinToString(",")
+    }
+
+    private fun normalizeSingleAddr(raw: String): String {
+        val t = raw.trim()
         if (t.startsWith("[") && t.contains("]")) {
             val host = t.substringAfter("[").substringBefore("]")
             val rest = t.substringAfter("]")

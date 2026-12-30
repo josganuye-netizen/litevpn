@@ -450,6 +450,12 @@ type resolverPool struct {
 }
 
 func parseResolvers(raw string) ([]*net.UDPAddr, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "[") {
+		if i := strings.Index(raw, "]"); i > 0 && strings.ContainsAny(raw[1:i], ",; \t\n") {
+			raw = raw[1:i]
+		}
+	}
 	parts := strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
 	})
@@ -503,9 +509,7 @@ func newResolverPool(addrs []*net.UDPAddr) *resolverPool {
 		byKey[sr.key] = sr
 		keys = append(keys, sr.key)
 	}
-	if len(items) > 1 {
-		log.Printf("[CORE] Multi-resolver aktif (%d DNS): %s", len(items), strings.Join(keys, ", "))
-	}
+	log.Printf("[CORE] Resolver pool aktif (stage2, %d DNS): %s", len(items), strings.Join(keys, ", "))
 	return &resolverPool{
 		primary: addrs[0],
 		items:   items,
