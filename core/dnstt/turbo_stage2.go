@@ -398,30 +398,32 @@ func (r *sharedResolver) reserveQPS(nowNano int64) time.Duration {
 func (r *sharedResolver) onRcode2(nowNano int64) (int64, time.Duration) {
 	streak := r.errStreak.Add(1)
 	shift := streak - 1
-	if shift > 4 {
-		shift = 4
+	if shift > 3 {
+		shift = 3
 	}
-	delay := time.Duration(150<<shift) * time.Millisecond
-	if delay > 2500*time.Millisecond {
-		delay = 2500 * time.Millisecond
+	delay := time.Duration(50<<shift) * time.Millisecond
+	if delay > 400*time.Millisecond {
+		delay = 400 * time.Millisecond
 	}
 	r.backoffUntil.Store(nowNano + int64(delay))
-	r.okSinceLimit.Store(0)
 
-	r.mu.Lock()
-	base := r.limitQPS
-	if base <= 0 {
-		base = r.lastRateQPS
+	if streak == 3 || streak%15 == 0 {
+		r.okSinceLimit.Store(0)
+		r.mu.Lock()
+		base := r.limitQPS
+		if base <= 0 {
+			base = r.lastRateQPS
+		}
+		if base < 200 {
+			base = 200
+		}
+		nextLimit := base * 0.85
+		if nextLimit < 150 {
+			nextLimit = 150
+		}
+		r.limitQPS = nextLimit
+		r.mu.Unlock()
 	}
-	if base < 25 {
-		base = 25
-	}
-	nextLimit := base * 0.7
-	if nextLimit < 20 {
-		nextLimit = 20
-	}
-	r.limitQPS = nextLimit
-	r.mu.Unlock()
 	return streak, delay
 }
 
@@ -429,11 +431,11 @@ func (r *sharedResolver) onSuccess() {
 	if r.errStreak.Swap(0) > 0 {
 		r.backoffUntil.Store(0)
 	}
-	if r.okSinceLimit.Add(1) >= 200 {
+	if r.okSinceLimit.Add(1) >= 50 {
 		r.okSinceLimit.Store(0)
 		r.mu.Lock()
 		if r.limitQPS > 0 {
-			r.limitQPS *= 1.15
+			r.limitQPS *= 1.20
 			if r.limitQPS > 1500 {
 				r.limitQPS = 0
 			}
