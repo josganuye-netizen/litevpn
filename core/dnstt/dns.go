@@ -447,6 +447,8 @@ func (c *DNSPacketConn) buildQuery(p []byte) ([]byte, uint16, error) {
 	n := numPadding
 	if len(p) == 0 {
 		n = numPaddingForPoll
+	} else {
+		n = 1 + int(mrand.Uint64()%5)
 	}
 	if n > 31 {
 		n = 31

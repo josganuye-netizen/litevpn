@@ -129,7 +129,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	}
 	if dnsttVerboseLog { log.Printf("using qtype %s (%d)", qtypeLabel, qtypeCode) }
 
-	mtu := dnsNameCapacity(domain) - 8 - 1 - numPadding - 1
+	mtu := dnsNameCapacity(domain) - 8 - 1 - 5 - 1
 	if mtu < 80 {
 		return fmt.Errorf("domain %s leaves only %d bytes for payload", domain, mtu)
 	}
