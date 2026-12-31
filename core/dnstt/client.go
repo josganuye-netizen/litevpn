@@ -252,7 +252,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 			conn.SetWriteDelay(false)
 			if dnsttVerboseLog { log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd) }
 		} else {
-			conn.SetNoDelay(0, 20, 5, 1)
+			conn.SetNoDelay(0, 10, 0, 1)
 		}
 		conn.SetWindowSize(wnd, wnd)
 		if rc := conn.SetMtu(mtu); !rc {
