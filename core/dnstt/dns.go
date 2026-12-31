@@ -316,7 +316,7 @@ func (c *DNSPacketConn) recvLoop(transport net.PacketConn) error {
 				if rp != nil {
 					streak, delay := rp.onRcode2(addr)
 					if streak == 1 || streak%5 == 0 {
-						log.Printf("dnstt backoff rcode=2 resolver=%v streak=%d delay=%v", normalizeUDPAddr(addr), streak, delay)
+						if dnsttVerboseLog { log.Printf("dnstt backoff rcode=2 resolver=%v streak=%d delay=%v", normalizeUDPAddr(addr), streak, delay) }
 					}
 				} else {
 					streak := c.rcodeErrStreak.Add(1)
@@ -447,8 +447,6 @@ func (c *DNSPacketConn) buildQuery(p []byte) ([]byte, uint16, error) {
 	n := numPadding
 	if len(p) == 0 {
 		n = numPaddingForPoll
-	} else {
-		n = 1 + int(mrand.Uint64()%5)
 	}
 	if n > 31 {
 		n = 31
@@ -781,10 +779,10 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			} else if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
+			if dnsttVerboseLog { log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
 				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0) }
 		}
 	}
 }

@@ -129,7 +129,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 	}
 	if dnsttVerboseLog { log.Printf("using qtype %s (%d)", qtypeLabel, qtypeCode) }
 
-	mtu := dnsNameCapacity(domain) - 8 - 1 - 5 - 1
+	mtu := dnsNameCapacity(domain) - 8 - 1 - numPadding - 1
 	if mtu < 80 {
 		return fmt.Errorf("domain %s leaves only %d bytes for payload", domain, mtu)
 	}
@@ -252,7 +252,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 			conn.SetWriteDelay(false)
 			if dnsttVerboseLog { log.Printf("kcp fast mode interval=%dms resend=%d nc=%d wnd=%d", interval, resend, opt.KCPNC, wnd) }
 		} else {
-			conn.SetNoDelay(0, 10, 0, 1)
+			conn.SetNoDelay(0, 0, 0, 1)
 		}
 		conn.SetWindowSize(wnd, wnd)
 		if rc := conn.SetMtu(mtu); !rc {
