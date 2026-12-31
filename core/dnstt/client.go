@@ -359,7 +359,7 @@ func Run(ctx context.Context, ln net.Listener, opt Options) error {
 						msg := strings.ToLower(openErr.Error())
 						if strings.Contains(msg, "timeout") || strings.Contains(msg, "closed") || errors.Is(openErr, io.EOF) || errors.Is(openErr, io.ErrClosedPipe) {
 							n := s.failStreak.Add(1)
-							if n >= 3 {
+							if n >= 2 {
 								s.resetOnce.Do(func() {
 									log.Printf("dnstt auto-reset session=%08x streak=%d err=%v", s.conv, n, openErr)
 									close(s.resetCh)
