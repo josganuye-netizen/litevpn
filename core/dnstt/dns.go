@@ -539,6 +539,9 @@ func (c *DNSPacketConn) writePackets(transport net.PacketConn, bufs [][]byte, ad
 				if isData[i] {
 					c.statTXData.Add(1)
 				}
+				if rp := c.resolvers.Load(); rp != nil {
+					rp.onTX(addrs[i])
+				}
 				tx := diagTX.Add(1)
 				if tx <= 5 || tx%500 == 0 {
 					if dnsttVerboseLog { log.Printf("dnstt tx #%d to=%v bytes=%d qtype=%d", tx, addrs[i], len(bufs[i]), GetQType()) }
@@ -566,6 +569,9 @@ func (c *DNSPacketConn) writePackets(transport net.PacketConn, bufs [][]byte, ad
 		c.statTX.Add(1)
 		if isData[i] {
 			c.statTXData.Add(1)
+		}
+		if rp := c.resolvers.Load(); rp != nil {
+			rp.onTX(dst)
 		}
 		tx := diagTX.Add(1)
 		if tx <= 5 || tx%500 == 0 {
@@ -779,10 +785,15 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			} else if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
+			rpSuffix := ""
+			if rp := c.resolvers.Load(); rp != nil {
+				if s := rp.evalSilentAndFormat(time.Now().UnixNano()); s != "" {
+					rpSuffix = " rp=" + s
+				}
+			}
+			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f%s",
 				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
-		}
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0, rpSuffix)		}
 	}
 }

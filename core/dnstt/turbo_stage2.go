@@ -444,10 +444,41 @@ func (r *sharedResolver) onSuccess() {
 	}
 }
 
+const (
+	silentMinPackets  = 12
+	silentRatioDenom  = 10
+	silentBaseBackoff = 15 * time.Second
+	silentMaxBackoff  = 60 * time.Second
+)
+
+type resolverStat struct {
+	txWin        atomic.Int64
+	rxWin        atomic.Int64
+	silentStreak atomic.Int64
+	silentUntil  atomic.Int64
+}
+
+func silentBackoffDur(streak int64) time.Duration {
+	if streak < 1 {
+		streak = 1
+	}
+	shift := streak - 1
+	if shift > 2 {
+		shift = 2
+	}
+	d := silentBaseBackoff << shift
+	if d > silentMaxBackoff {
+		d = silentMaxBackoff
+	}
+	return d
+}
+
 type resolverPool struct {
 	primary *net.UDPAddr
 	items   []*sharedResolver
+	stats   []resolverStat
 	byKey   map[string]*sharedResolver
+	idxKey  map[string]int
 	rr      uint64
 }
 
@@ -500,6 +531,7 @@ func parseResolvers(raw string) ([]*net.UDPAddr, error) {
 func newResolverPool(addrs []*net.UDPAddr) *resolverPool {
 	items := make([]*sharedResolver, 0, len(addrs))
 	byKey := make(map[string]*sharedResolver, len(addrs))
+	idxKey := make(map[string]int, len(addrs))
 	keys := make([]string, 0, len(addrs))
 	for _, ua := range addrs {
 		sr := getSharedResolver(ua)
@@ -507,6 +539,7 @@ func newResolverPool(addrs []*net.UDPAddr) *resolverPool {
 		if refs > 1 {
 			log.Printf("Smart QPS Sharing: %d sesi berbagi resolver %s", refs, sr.key)
 		}
+		idxKey[sr.key] = len(items)
 		items = append(items, sr)
 		byKey[sr.key] = sr
 		keys = append(keys, sr.key)
@@ -515,7 +548,9 @@ func newResolverPool(addrs []*net.UDPAddr) *resolverPool {
 	return &resolverPool{
 		primary: addrs[0],
 		items:   items,
+		stats:   make([]resolverStat, len(items)),
 		byKey:   byKey,
+		idxKey:  idxKey,
 	}
 }
 
@@ -539,10 +574,30 @@ func (p *resolverPool) pick(nowNano int64) (*sharedResolver, time.Duration) {
 	start := int(atomic.AddUint64(&p.rr, 1) % uint64(n))
 	best := p.items[start]
 	minUntil := best.backoffUntil.Load()
+	if su := p.stats[start].silentUntil.Load(); su > minUntil {
+		minUntil = su
+	}
 	for i := 0; i < n; i++ {
-		sr := p.items[(start+i)%n]
+		idx := (start + i) % n
+		sr := p.items[idx]
+		st := &p.stats[idx]
 		until := sr.backoffUntil.Load()
+		sUntil := st.silentUntil.Load()
+		if sUntil > until {
+			until = sUntil
+		}
 		if until <= nowNano {
+			if st.silentStreak.Load() > 0 {
+				nextUntil := nowNano + int64(silentBaseBackoff)
+				if st.silentUntil.CompareAndSwap(sUntil, nextUntil) {
+					return sr, sr.reserveQPS(nowNano)
+				}
+				if nextUntil < minUntil {
+					minUntil = nextUntil
+					best = sr
+				}
+				continue
+			}
 			return sr, sr.reserveQPS(nowNano)
 		}
 		if until < minUntil {
@@ -585,10 +640,100 @@ func (p *resolverPool) maxBackoffMs() int64 {
 	return maxRem / int64(time.Millisecond)
 }
 
-func (p *resolverPool) onSuccess(addr net.Addr) {
-	if sr := p.lookup(addr); sr != nil {
-		sr.onSuccess()
+func (p *resolverPool) lookupIdx(addr net.Addr) int {
+	ua := normalizeUDPAddr(addr)
+	if ua != nil {
+		if idx, ok := p.idxKey[ua.String()]; ok {
+			return idx
+		}
 	}
+	if len(p.items) == 1 {
+		return 0
+	}
+	return -1
+}
+
+func (p *resolverPool) onTX(addr net.Addr) {
+	if addr == nil {
+		return
+	}
+	if idx := p.lookupIdx(addr); idx >= 0 {
+		p.stats[idx].txWin.Add(1)
+	}
+}
+
+func (p *resolverPool) onSuccess(addr net.Addr) {
+	idx := p.lookupIdx(addr)
+	if idx < 0 {
+		return
+	}
+	p.items[idx].onSuccess()
+	st := &p.stats[idx]
+	st.rxWin.Add(1)
+	if st.silentUntil.Load() != 0 {
+		st.silentUntil.Store(0)
+	}
+	if st.silentStreak.Load() != 0 {
+		st.silentStreak.Store(0)
+	}
+}
+
+func (p *resolverPool) evalSilentAndFormat(nowNano int64) string {
+	n := len(p.items)
+	if n == 0 {
+		return ""
+	}
+	txs := make([]int64, n)
+	rxs := make([]int64, n)
+	var totalTX, totalRX int64
+	anyAlive := false
+	for i := 0; i < n; i++ {
+		tx := p.stats[i].txWin.Swap(0)
+		rx := p.stats[i].rxWin.Swap(0)
+		txs[i] = tx
+		rxs[i] = rx
+		totalTX += tx
+		totalRX += rx
+		if rx > 0 {
+			anyAlive = true
+		}
+	}
+	if n >= 2 {
+		if anyAlive {
+			for i := 0; i < n; i++ {
+				if txs[i] >= silentMinPackets && (rxs[i] == 0 || rxs[i]*silentRatioDenom < txs[i]) {
+					st := &p.stats[i]
+					streak := st.silentStreak.Add(1)
+					dur := silentBackoffDur(streak)
+					until := nowNano + int64(dur)
+					if prev := st.silentUntil.Load(); until > prev {
+						st.silentUntil.Store(until)
+					}
+					log.Printf("dnstt silent resolver=%s tx=%d rx=%d streak=%d skip=%v", p.items[i].key, txs[i], rxs[i], streak, dur)
+				}
+			}
+		} else if totalTX >= silentMinPackets && totalRX == 0 {
+			for i := 0; i < n; i++ {
+				st := &p.stats[i]
+				if st.silentUntil.Load() != 0 {
+					st.silentUntil.Store(0)
+				}
+				if st.silentStreak.Load() != 0 {
+					st.silentStreak.Store(0)
+				}
+			}
+		}
+	}
+	parts := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		label := strings.TrimSuffix(p.items[i].key, ":53")
+		if rem := p.stats[i].silentUntil.Load() - nowNano; rem > 0 {
+			parts = append(parts, fmt.Sprintf("%s:%d/%d*%ds", label, txs[i], rxs[i], (rem+int64(time.Second)-1)/int64(time.Second)))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s:%d/%d", label, txs[i], rxs[i]))
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func (c *DNSPacketConn) setResolvers(addrs []*net.UDPAddr) {
