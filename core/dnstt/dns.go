@@ -761,7 +761,6 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			dKIn, dKOut := delta(sn.InSegs, pSnmp.InSegs), delta(sn.OutSegs, pSnmp.OutSegs)
 			dKRep := delta(sn.RepeatSegs, pSnmp.RepeatSegs)
 			dKRet, dKFast := delta(sn.RetransSegs, pSnmp.RetransSegs), delta(sn.FastRetransSegs, pSnmp.FastRetransSegs)
-			dKEarly, dKLost := delta(sn.EarlyRetransSegs, pSnmp.EarlyRetransSegs), delta(sn.LostSegs, pSnmp.LostSegs)
 			dKBR, dKIB := delta(sn.BytesReceived, pSnmp.BytesReceived), delta(sn.InBytes, pSnmp.InBytes)
 			pTX, pTXD, pRX, pData, pBytes = tx, txd, rx, data, rxB
 			pRC2, pRCE, pTXErr = rc2, rce, txe
@@ -782,10 +781,10 @@ func (c *DNSPacketConn) statLoop(done <-chan struct{}) {
 			} else if u := c.backoffUntil.Load(); u > 0 {
 				if rem := time.Until(time.Unix(0, u)); rem > 0 { boMs = rem.Milliseconds() }
 			}
-			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kearly=%d klost=%d kbrKB=%.0f kibKB=%.0f",
+			log.Printf("dnstt stat tx=%d txd=%d rx=%d data=%d rxKB=%.0f rc2=%d rce=%d rdrop=%d txerr=%d srtt=%dms min=%dms adj=%d burst=%d pq=%d skip=%d miss=%d bo=%dms kin=%d kout=%d krep=%d kret=%d kfast=%d kbrKB=%.0f kibKB=%.0f",
 				dTX, dTXD, dRX, dData, float64(dBytes)/1024.0, dRC2, dRCE, dRDrop, dTXErr,
 				srtt.Milliseconds(), minRTT.Milliseconds(), adj, burst, len(c.pollChan), dSkip, dMiss, boMs,
-				dKIn, dKOut, dKRep, dKRet, dKFast, dKEarly, dKLost, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
+				dKIn, dKOut, dKRep, dKRet, dKFast, float64(dKBR)/1024.0, float64(dKIB)/1024.0)
 		}
 	}
 }

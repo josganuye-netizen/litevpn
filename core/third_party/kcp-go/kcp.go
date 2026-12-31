@@ -23,7 +23,6 @@
 package kcp
 
 import (
-	"log"
 	"encoding/binary"
 	"math"
 	"time"
@@ -966,9 +965,6 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 			if needsend {
 				current = currentMs()
 				segment.xmit++
-				if segment.xmit == 8 || segment.xmit == 16 || segment.xmit == 24 {
-					log.Printf("dnstt kcp stuck conv=%08x sn=%d len=%d xmit=%d rto=%d srtt=%d", kcp.conv, segment.sn, len(segment.data), segment.xmit, segment.rto, kcp.rx_srtt)
-				}
 				segment.ts = current
 				segment.wnd = seg.wnd
 				segment.una = seg.una
