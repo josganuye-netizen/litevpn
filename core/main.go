@@ -70,18 +70,18 @@ type Preset struct {
 
 func pickPreset(name string) Preset {
 	switch strings.ToLower(name) {
-	case "eco": // Wnd 128: burst=1, ACKNoDelay=false, 1 socket, FastKCP=false
+	case "eco": // Wnd 128, hemat RAM & baterai
 		return Preset{
-			MemLimitBytes: 96 << 20,
-			GOGC:          75,
-			MaxProcs:      4,
+			MemLimitBytes: 32 << 20,
+			GOGC:          40,
+			MaxProcs:      2,
 			KCPWnd:        128,
-			StreamBuf:     1 << 20,
-			MaxRecvBuf:    8 << 20,
-			UDPBufBytes:   2 << 20,
+			StreamBuf:     512 << 10,
+			MaxRecvBuf:    2 << 20,
+			UDPBufBytes:   1 << 20,
 			DNSSockets:    1,
-			RecvQueue:     2048,
-			PollLimit:     512,
+			RecvQueue:     1024,
+			PollLimit:     256,
 			InitPollDelay: 500 * time.Millisecond,
 			MaxPollDelay:  10 * time.Second,
 			BurstPoll:     1,
@@ -91,9 +91,9 @@ func pickPreset(name string) Preset {
 			KCPNC:         1,
 			DynamicPoll:   true,
 		}
-	case "turbo": // Wnd 384: burst=1, ACKNoDelay=false, 1 socket, FastKCP=false
+	case "turbo": // Wnd 512, throughput maksimal
 		return Preset{
-			MemLimitBytes: 96 << 20,
+			MemLimitBytes: 64 << 20,
 			GOGC:          75,
 			MaxProcs:      4,
 			KCPWnd:        512,
@@ -112,18 +112,18 @@ func pickPreset(name string) Preset {
 			KCPNC:         1,
 			DynamicPoll:   true,
 		}
-	default: // balanced = Wnd 256: burst=1, ACKNoDelay=false, 1 socket, FastKCP=false
+	default: // balanced: Wnd 256, seimbang RAM & respons
 		return Preset{
-			MemLimitBytes: 96 << 20,
-			GOGC:          75,
-			MaxProcs:      4,
+			MemLimitBytes: 48 << 20,
+			GOGC:          50,
+			MaxProcs:      2,
 			KCPWnd:        256,
-			StreamBuf:     1 << 20,
-			MaxRecvBuf:    8 << 20,
-			UDPBufBytes:   2 << 20,
+			StreamBuf:     512 << 10,
+			MaxRecvBuf:    4 << 20,
+			UDPBufBytes:   1 << 20,
 			DNSSockets:    1,
-			RecvQueue:     2048,
-			PollLimit:     512,
+			RecvQueue:     1536,
+			PollLimit:     384,
 			InitPollDelay: 500 * time.Millisecond,
 			MaxPollDelay:  10 * time.Second,
 			BurstPoll:     1,
