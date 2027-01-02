@@ -53,7 +53,7 @@ data class TunnelProfile(
 
     fun toCoreJson(resolverAddr: String): String {
         val dns = JSONObject()
-            .put("domain", domain.trim())
+            .put("domain", if (activeMode == "dnstt" || (activeMode == "ssh" && sshMode.trim().lowercase(Locale.ROOT) == "dnstt")) domain.trim() else "")
             .put("pubkey_hex", pubkeyHex.trim())
             .put("resolver", resolverAddr)
             .put("qtype", normalizedQtype())

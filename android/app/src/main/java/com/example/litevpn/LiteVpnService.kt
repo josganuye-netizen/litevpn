@@ -197,7 +197,8 @@ class LiteVpnService : VpnService() {
         killCore()
         if (!canContinue(seq)) return
 
-        val isDirectVless = (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) || (profile.domain.isBlank() && profile.vlessAddress.isNotBlank())
+        val isSshDnstt = profile.activeMode == "ssh" && profile.sshHost.isNotBlank() && profile.sshMode.trim().lowercase(java.util.Locale.ROOT) == "dnstt"
+        val isDirectVless = (profile.activeMode == "ssh" && profile.sshHost.isNotBlank() && !isSshDnstt) || (profile.domain.isBlank() && profile.vlessAddress.isNotBlank())
         val res = if (isDirectVless) {
             if (profile.activeMode == "ssh" && profile.sshHost.isNotBlank()) {
                 LogStore.append(this, "SSH", "Mode ${profile.sshMode}: ${profile.sshHost}:${profile.sshPort} (payload=${profile.sshPayload.isNotBlank()})")

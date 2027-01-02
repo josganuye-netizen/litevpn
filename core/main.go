@@ -178,6 +178,47 @@ func main() {
 	defer stop()
 
 	if strings.TrimSpace(cfg.SSH.Host) != "" {
+		sshCfg := cfg.SSH
+		if strings.TrimSpace(cfg.DNS.Domain) != "" {
+			dnsLn, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				fmt.Printf("ERR listen dnstt-ssh: %v\n", err)
+				os.Exit(1)
+			}
+			defer dnsLn.Close()
+			dnsPort := dnsLn.Addr().(*net.TCPAddr).Port
+			go func() {
+				bo := time.Second
+				for {
+					err := startDNSTTBridge(ctx, dnsLn, cfg.DNS, p)
+					if ctx.Err() != nil {
+						return
+					}
+					fmt.Printf("WARN dnstt-ssh putus (%v), auto-reconnect dalam %v...\n", err, bo)
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(bo):
+					}
+					if bo < 5*time.Second {
+						bo *= 2
+						if bo > 5*time.Second {
+							bo = 5 * time.Second
+						}
+					}
+				}
+			}()
+			sshCfg.Host = "127.0.0.1"
+			sshCfg.Port = dnsPort
+			sshCfg.Mode = "tcp"
+			sshCfg.SNI = ""
+			sshCfg.WSHost = ""
+			sshCfg.WSPath = ""
+			sshCfg.Payload = ""
+			sshCfg.ProxyHost = ""
+			sshCfg.ProxyPort = 0
+			fmt.Printf("DNSTT-SSH bridge aktif di 127.0.0.1:%d\n", dnsPort)
+		}
 		readyOnce := false
 		onReady := func() {
 			if !readyOnce {
@@ -187,7 +228,7 @@ func main() {
 		}
 		backoff := time.Second
 		for {
-			err := startSSHBridge(ctx, cfg.SocksListen, cfg.SSH, onReady)
+			err := startSSHBridge(ctx, cfg.SocksListen, sshCfg, onReady)
 			if ctx.Err() != nil {
 				return
 			}
