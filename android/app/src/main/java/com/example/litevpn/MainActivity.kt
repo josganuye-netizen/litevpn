@@ -2706,6 +2706,8 @@ class MainActivity : Activity() {
             var wsHost = ""
             var wsPath = ""
             var payload = ""
+        var dnsttNs = ""
+        var dnsttPubkey = ""
 
             fun safeDecode(v: String): String = try {
                 android.net.Uri.decode(v)
@@ -2817,7 +2819,7 @@ class MainActivity : Activity() {
                     val v = line.substring(sep + 1).trim()
                     if (v.isEmpty()) return@forEach
                     when {
-                        k in setOf("host", "server", "domain", "ip", "address", "ssh host") -> {
+                        k in setOf("host", "server", "domain", "ip", "address", "ssh host", "host/ip") -> {
                             if (host.isEmpty()) host = v.substringBefore(':').trim()
                             if (port == null && ':' in v) {
                                 port = v.substringAfterLast(':').takeWhile { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -2851,6 +2853,8 @@ class MainActivity : Activity() {
                             if (m in setOf("wss", "ws", "tls", "tcp", "dnstt")) mode = m
                         }
                         k == "payload" -> if (payload.isEmpty()) payload = v
+                        k in setOf("ns", "nameserver", "ns domain", "dnstt domain") -> if (dnsttNs.isEmpty()) dnsttNs = v
+                        k in setOf("pubkey", "public key", "pubkey hex", "key") -> if (dnsttPubkey.isEmpty()) dnsttPubkey = v
                     }
                 }
                 if (host.isEmpty()) {
@@ -2866,7 +2870,7 @@ class MainActivity : Activity() {
                 "tcp" -> 22
                 else -> 443
             }
-            val finalMode = mode.ifEmpty {
+            val finalMode = if (mode.isEmpty() && dnsttNs.isNotEmpty() && dnsttPubkey.isNotEmpty()) "dnstt" else mode.ifEmpty {
                 when (finalPort) {
                     80, 8080, 8880 -> "ws"
                     22, 109, 143 -> "tcp"
@@ -2876,6 +2880,8 @@ class MainActivity : Activity() {
 
             etSshHost.setText(host)
             etSshPort.setText(finalPort.toString())
+        if (dnsttNs.isNotEmpty() && ::etDomain.isInitialized) etDomain.setText(dnsttNs)
+        if (dnsttPubkey.isNotEmpty() && ::etPubkey.isInitialized) etPubkey.setText(dnsttPubkey)
             if (user.isNotEmpty()) etSshUser.setText(user)
             if (pass.isNotEmpty()) etSshPassword.setText(pass)
             if (proxyHost.isNotEmpty()) etSshProxyHost.setText(proxyHost)
