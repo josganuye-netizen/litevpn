@@ -2494,7 +2494,7 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
         }
 
-        val modes = listOf("ws", "tls", "wss")
+        val modes = listOf("ws", "tls", "wss", "dnstt")
         var curMode = saved.sshMode.trim().lowercase(Locale.ROOT).let { if (it in modes) it else "ws" }
         etSshMode = mkInput("", curMode).apply { visibility = View.GONE }
 
@@ -2764,7 +2764,7 @@ class MainActivity : Activity() {
                             "sni", "peer" -> if (v.isNotEmpty()) sni = v
                             "host", "ws_host", "wshost", "bug" -> if (v.isNotEmpty()) wsHost = v
                             "path", "ws_path", "wspath" -> if (v.isNotEmpty()) wsPath = v
-                            "mode", "type", "transport" -> if (v in setOf("wss", "ws", "tls", "tcp")) mode = v
+                            "mode", "type", "transport" -> if (v in setOf("wss", "ws", "tls", "tcp", "dnstt")) mode = v
                             "payload" -> if (v.isNotEmpty()) payload = v
                             "proxy", "proxy_host", "proxyhost" -> {
                                 if (v.isNotEmpty()) {
@@ -2848,7 +2848,7 @@ class MainActivity : Activity() {
                         k in setOf("path", "ws path", "wspath") -> if (wsPath.isEmpty()) wsPath = v
                         k in setOf("mode", "protocol", "type") -> {
                             val m = v.lowercase(Locale.ROOT)
-                            if (m in setOf("wss", "ws", "tls", "tcp")) mode = m
+                            if (m in setOf("wss", "ws", "tls", "tcp", "dnstt")) mode = m
                         }
                         k == "payload" -> if (payload.isEmpty()) payload = v
                     }
