@@ -462,7 +462,8 @@ class LiteVpnService : VpnService() {
                     Thread.sleep(500)
                     if (!canContinue(seq)) return@execute
                     killCore()
-                    val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank()) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+                    val isSshDnstt = p.activeMode == "ssh" && p.sshHost.isNotBlank() && p.sshMode.trim().lowercase(java.util.Locale.ROOT) == "dnstt"
+                    val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank() && !isSshDnstt) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
                     val res = if (isDirect) {
                         LogStore.append(this@LiteVpnService, "NET", "Reconnect direct ${p.vlessAddress}:${p.vlessPort}")
                         null
@@ -617,7 +618,8 @@ class LiteVpnService : VpnService() {
             if (!canContinue(seq)) return@execute
             LogStore.append(this@LiteVpnService, "NET", "Auto-restart core dimulai... | ${readRamSummary()}")
             killCore()
-            val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank()) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
+            val isSshDnstt = p.activeMode == "ssh" && p.sshHost.isNotBlank() && p.sshMode.trim().lowercase(java.util.Locale.ROOT) == "dnstt"
+            val isDirect = (p.activeMode == "ssh" && p.sshHost.isNotBlank() && !isSshDnstt) || (p.domain.isBlank() && p.vlessAddress.isNotBlank())
             val cm = getSystemService(ConnectivityManager::class.java)
             val net = cm?.activeNetwork
             val res = if (isDirect) {
