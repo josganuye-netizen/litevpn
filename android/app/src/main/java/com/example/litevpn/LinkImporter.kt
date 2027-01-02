@@ -361,6 +361,20 @@ body.contains(".") -> {
                 state.p = state.p.copy(pubkeyHex = pub)
                 state.applied.add("pubkey")
             }
+            if ("protocol" !in state.applied) {
+                val lowerText = text.lowercase(Locale.ROOT)
+                val wsPathLower = state.p.wsPath.lowercase(Locale.ROOT)
+                when {
+                    lowerText.contains("vmess") || wsPathLower.contains("vmess") -> {
+                        state.p = state.p.copy(protocol = "vmess")
+                        state.applied.add("protocol")
+                    }
+                    lowerText.contains("trojan") || wsPathLower.contains("trojan") -> {
+                        state.p = state.p.copy(protocol = "trojan")
+                        state.applied.add("protocol")
+                    }
+                }
+            }
             state.formats.add("NS:${nsMap.keys.joinToString("/").uppercase(Locale.ROOT)}(sel=${tag.uppercase(Locale.ROOT)})")
         }
     }
