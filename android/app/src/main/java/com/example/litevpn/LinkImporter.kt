@@ -300,6 +300,10 @@ body.contains(".") -> {
     }
 
     private fun parseKeyValueLines(text: String, state: BuilderState) {
+        val nsMap = linkedMapOf<String, String>()
+        val pubMap = linkedMapOf<String, String>()
+        val pairs = mutableListOf<Pair<String, String>>()
+
         text.lines().forEach { rawLine ->
             val line = rawLine.trim()
             if (line.isEmpty()) return@forEach
@@ -313,7 +317,51 @@ body.contains(".") -> {
             }
             val k = line.substringBefore(sep).trim()
             val v = line.substringAfter(sep).trim().trim('"', '\'')
-            if (k.length <= 28 && v.isNotBlank()) applyField(k, v, state)
+            if (k.length > 28 || v.isBlank()) return@forEach
+
+            val norm = k.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+            when {
+                norm.startsWith("ns") && norm.length in 3..8 && norm != "nsdomain" && norm != "nsip" && norm != "nsdomaintunnel" && !v.contains(" ") && v.contains(".") -> {
+                    nsMap[norm.removePrefix("ns")] = v
+                }
+                norm.startsWith("pub") && norm.length in 4..9 && norm != "pubkey" && norm != "pubkeyhex" && norm != "publickey" && norm != "publickey1ft" && hex64.matches(v) -> {
+                    pubMap[norm.removePrefix("pub")] = v.lowercase(Locale.ROOT)
+                }
+                norm == "porttls" -> {
+                    val firstPort = v.split(',', ' ').firstOrNull { it.isNotBlank() }?.toIntOrNull()
+                    if (firstPort != null && firstPort in 1..65535 && "vless_port" !in state.applied) {
+                        state.p = state.p.copy(vlessPort = firstPort, tls = true)
+                        state.applied.add("vless_port")
+                    }
+                }
+                else -> pairs.add(k to v)
+            }
+        }
+
+        pairs.forEach { (k, v) ->
+            val norm = k.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+            if (nsMap.isNotEmpty() && norm == "domain") {
+                if ("vless_address" !in state.applied && !v.contains(" ") && v.contains(".")) {
+                    state.p = state.p.copy(vlessAddress = v, wsHost = v, sni = v)
+                    state.applied.add("vless_address")
+                }
+            } else {
+                applyField(k, v, state)
+            }
+        }
+
+        if (nsMap.isNotEmpty()) {
+            val tag = if ("kz" in nsMap) "kz" else nsMap.keys.first()
+            nsMap[tag]?.let { ns ->
+                state.p = state.p.copy(domain = ns)
+                state.applied.add("domain")
+            }
+            val pub = pubMap[tag] ?: pubMap.values.firstOrNull()
+            if (pub != null) {
+                state.p = state.p.copy(pubkeyHex = pub)
+                state.applied.add("pubkey")
+            }
+            state.formats.add("NS:${nsMap.keys.joinToString("/").uppercase(Locale.ROOT)}(sel=${tag.uppercase(Locale.ROOT)})")
         }
     }
 
