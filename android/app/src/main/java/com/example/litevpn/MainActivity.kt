@@ -1841,7 +1841,7 @@ class MainActivity : Activity() {
         }
         addItem(
             "Bersihkan Input DNSTT",
-            "Kosongkan domain, pubkey, resolver & qtype",
+            "Kosongkan domain, pubkey, backend, resolver & qtype",
             accentHex = "#7F1D1D",
             titleHex = "#FCA5A5",
             bgHex = "#1E141A"
@@ -1852,6 +1852,9 @@ class MainActivity : Activity() {
             }
             etDomain.setText("")
             etPubkey.setText("")
+            etUuid.setText("")
+            etWsHost.setText("")
+            etWsPath.setText("")
             etManualResolver.setText("")
             spResolverMode.setSelection(resolverModes.indexOf("auto").coerceAtLeast(0))
             applyQtypeToUi("TXT")
